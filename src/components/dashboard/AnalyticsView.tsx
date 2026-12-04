@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@/components/AuthGate";
 import { Calendar, Cloud, Clock, Gauge, MapPin, TrendingDown } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { CalendarDayItem, PublicAnalyticsResponse } from "@/lib/analytics-service";
@@ -37,6 +38,7 @@ function heatColorClass(sec: number, maxSec: number): string {
 }
 
 export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
+  const { logout } = useAuth();
   const [days, setDays] = useState<30 | 90 | 365>(90);
   const [data, setData] = useState<PublicAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,6 +57,10 @@ export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
 
     fetch(`/api/analytics?days=${days}`, { cache: "no-store", signal: controller.signal })
       .then(async (res) => {
+        if (res.status === 401) {
+          await logout();
+          return;
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as PublicAnalyticsResponse;
         setData(json);
@@ -70,7 +76,7 @@ export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
       });
 
     return () => controller.abort();
-  }, [days, refreshTick]);
+  }, [days, refreshTick, logout]);
 
   // Build Sunday-start 7-row week columns for the 365-day contribution calendar
   const calendarWeeks = useMemo<Array<Array<CalendarDayItem | null>>>(() => {

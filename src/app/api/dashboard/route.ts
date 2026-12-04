@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
 import { getPublicDashboardData } from "@/lib/dashboard-service";
 import { parseOptionalString } from "@/lib/study-service";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
@@ -21,6 +22,10 @@ function isValidCalendarYmd(ymd: string): boolean {
 }
 
 export async function GET(request: Request): Promise<NextResponse> {
+  if (!isAuthorizedRequest(request)) {
+    return unauthorizedResponse();
+  }
+
   const url = new URL(request.url);
   const categoryId = parseOptionalString(url.searchParams.get("category_id")) ?? null;
   const location = parseOptionalString(url.searchParams.get("location")) ?? null;

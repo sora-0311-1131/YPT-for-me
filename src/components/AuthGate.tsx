@@ -1,12 +1,33 @@
 "use client";
 
-import { ArrowLeft, KeyRound, Lock } from "lucide-react";
-import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { KeyRound, Lock } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { AdminShell } from "./AdminShell";
 
-export function AdminGate() {
+interface AuthContextValue {
+  /** Clears the session cookie and returns to the login screen. */
+  logout: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+/**
+ * Access the current login session from any screen wrapped in <AuthGate>.
+ * Call `logout()` on a 401 response as well, so an expired session drops back to login.
+ */
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error("useAuth must be used inside <AuthGate>.");
+  }
+  return ctx;
+}
+
+/**
+ * Single login gate shared by every screen (dashboard and admin).
+ * The auth mechanism lives in /api/admin/verify + lib/auth.ts; swap it there.
+ */
+export function AuthGate({ children }: { children: ReactNode }) {
   const [authenticated, setAuthenticated] = useState(false);
   const [checking, setChecking] = useState(true);
   const [input, setInput] = useState("");
@@ -89,19 +110,12 @@ export function AdminGate() {
   }
 
   if (authenticated) {
-    return <AdminShell onLogout={handleLogout} />;
+    return <AuthContext.Provider value={{ logout: handleLogout }}>{children}</AuthContext.Provider>;
   }
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-zinc-50 px-4 dark:bg-zinc-950">
-      <div className="absolute right-4 top-4 flex items-center gap-2">
-        <Link
-          href="/"
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          ダッシュボードへ戻る
-        </Link>
+      <div className="absolute right-4 top-4">
         <ThemeToggle />
       </div>
 
@@ -112,7 +126,7 @@ export function AdminGate() {
           </div>
           <div>
             <h1 className="text-base font-bold text-zinc-900 dark:text-zinc-100">
-              YPT for me Admin
+              YPT for me
             </h1>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               HttpOnly セッション Cookie で保護されています
@@ -147,7 +161,7 @@ export function AdminGate() {
             disabled={submitting || !input.trim()}
             className="h-11 w-full rounded-lg bg-zinc-900 text-sm font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-50 sm:h-10 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           >
-            {submitting ? "検証中..." : "管理画面を開く"}
+            {submitting ? "検証中..." : "ログイン"}
           </button>
         </form>
       </div>

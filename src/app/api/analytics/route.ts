@@ -1,10 +1,15 @@
 import { NextResponse } from "next/server";
+import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
 import { getPublicAnalyticsData } from "@/lib/analytics-service";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<NextResponse> {
+  if (!isAuthorizedRequest(request)) {
+    return unauthorizedResponse();
+  }
+
   const url = new URL(request.url);
   const rawDays = url.searchParams.get("days");
 

@@ -260,21 +260,35 @@ describe("buildDashboardSummary", () => {
   });
 });
 
+const AUTH_HEADERS = { Authorization: "Bearer admin-secret" };
+
 describe("GET /api/dashboard route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.API_SECRET = "admin-secret";
   });
 
-  it("is publicly accessible without Authorization header and validates query params", async () => {
-    const badDate = await getDashboard(new Request("http://localhost/api/dashboard?date=2026/11/25"));
+  it("rejects requests without a valid session (401)", async () => {
+    expect((await getDashboard(new Request("http://localhost/api/dashboard"))).status).toBe(401);
+    expect(
+      (
+        await getDashboard(
+          new Request("http://localhost/api/dashboard", { headers: { Authorization: "Bearer wrong" } })
+        )
+      ).status
+    ).toBe(401);
+  });
+
+  it("validates query params for an authorized request", async () => {
+    const badDate = await getDashboard(new Request("http://localhost/api/dashboard?date=2026/11/25", { headers: AUTH_HEADERS }));
     expect(badDate.status).toBe(400);
 
     const nonexistentDate = await getDashboard(
-      new Request("http://localhost/api/dashboard?date=2026-02-31")
+      new Request("http://localhost/api/dashboard?date=2026-02-31", { headers: AUTH_HEADERS })
     );
     expect(nonexistentDate.status).toBe(400);
 
-    const badLimit = await getDashboard(new Request("http://localhost/api/dashboard?limit=999"));
+    const badLimit = await getDashboard(new Request("http://localhost/api/dashboard?limit=999", { headers: AUTH_HEADERS }));
     expect(badLimit.status).toBe(400);
 
     mockGetPublicDashboardData.mockResolvedValueOnce({
@@ -296,7 +310,7 @@ describe("GET /api/dashboard route", () => {
       recent_sessions: [],
     });
 
-    const ok = await getDashboard(new Request("http://localhost/api/dashboard?limit=20"));
+    const ok = await getDashboard(new Request("http://localhost/api/dashboard?limit=20", { headers: AUTH_HEADERS }));
     expect(ok.status).toBe(200);
     expect(mockGetPublicDashboardData).toHaveBeenCalledTimes(1);
   });
