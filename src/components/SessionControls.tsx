@@ -1,80 +1,35 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Play, Square } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, Square } from "lucide-react";
+import { useState } from "react";
 import { isoToJstDatetimeLocal, jstDatetimeLocalToIso } from "@/lib/datetime-local";
 import { formatDurationHm, formatJstDateHm } from "@/lib/format";
-import type { AdminSessionDto, CategoryRow, PublicSessionDto } from "@/lib/types";
+import type { AdminSessionDto, PublicSessionDto } from "@/lib/types";
 
 interface SessionControlsProps {
   /** The session currently being measured (taken from the dashboard, not a paged list). */
   activeSession: PublicSessionDto | null;
   reviewSessions: AdminSessionDto[];
-  categories: CategoryRow[];
   onRefresh: () => Promise<void>;
   onUnauthorized: () => Promise<void> | void;
 }
 
 /**
- * Start / stop / fix the running session and resolve "needs review" sessions.
- * Lives on the Overview tab under the timer.
+ * Stop / fix the running session and resolve "needs review" sessions.
+ * Lives on the Overview tab under the timer. Sessions are started only from the
+ * NFC tag (iOS shortcut), so there is deliberately no start button here.
  */
 export function SessionControls({
   activeSession,
   reviewSessions,
-  categories,
   onRefresh,
   onUnauthorized,
 }: SessionControlsProps) {
-  const activeCategories = categories.filter((c) => !c.is_archived);
-
-  const [selectedCategoryId, setSelectedCategoryId] = useState(activeCategories[0]?.id ?? "");
-  const [memo, setMemo] = useState("");
   const [customEndLocal, setCustomEndLocal] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
-  useEffect(() => {
-    if (!selectedCategoryId && activeCategories.length > 0) {
-      setSelectedCategoryId(activeCategories[0].id);
-    }
-  }, [activeCategories, selectedCategoryId]);
-
   const jsonHeaders = { "Content-Type": "application/json" };
-
-  const handleManualStart = async () => {
-    if (!selectedCategoryId) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const res = await fetch("/api/study/start", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: jsonHeaders,
-        body: JSON.stringify({
-          category_id: selectedCategoryId,
-          memo: memo.trim() || undefined,
-          tag_id: "web_manual",
-        }),
-      });
-      if (res.status === 401) {
-        await onUnauthorized();
-        return;
-      }
-      const json = (await res.json()) as { error?: string; category_name?: string };
-      if (!res.ok) {
-        setFeedback({ type: "error", text: json.error ?? "開始に失敗しました。" });
-        return;
-      }
-      setMemo("");
-      setFeedback({ type: "ok", text: `「${json.category_name ?? ""}」の計測を開始しました。` });
-      await onRefresh();
-    } catch {
-      setFeedback({ type: "error", text: "通信エラーが発生しました。" });
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleManualStopNow = async () => {
     setBusy(true);
@@ -167,6 +122,10 @@ export function SessionControls({
     }
   };
 
+  if (!activeSession && reviewSessions.length === 0 && !feedback) {
+    return null;
+  }
+
   return (
     <div className="space-y-6">
       {feedback && (
@@ -218,13 +177,13 @@ export function SessionControls({
         </section>
       )}
 
-      {/* Manual Start / Stop */}
-      <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm sm:p-6 dark:border-zinc-800 dark:bg-zinc-900/70">
-        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-          計測の操作
-        </h2>
+      {/* Stop / correct the running session */}
+      {activeSession && (
+        <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm sm:p-6 dark:border-zinc-800 dark:bg-zinc-900/70">
+          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            計測の操作
+          </h2>
 
-        {activeSession ? (
           <div className="mt-4 space-y-4 sm:space-y-5">
             <button
               type="button"
@@ -259,48 +218,8 @@ export function SessionControls({
               </div>
             </div>
           </div>
-        ) : (
-          <div className="mt-4 grid gap-3 sm:grid-cols-3">
-            <label className="flex flex-col gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
-              <span>カテゴリ</span>
-              <select
-                value={selectedCategoryId}
-                onChange={(e) => setSelectedCategoryId(e.target.value)}
-                className="h-11 w-full min-w-0 rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-base text-zinc-900 sm:h-10 sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-              >
-                {activeCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
-              <span>メモ（任意・ダッシュボード非表示）</span>
-              <input
-                type="text"
-                value={memo}
-                onChange={(e) => setMemo(e.target.value)}
-                placeholder="例: 計算論レポート"
-                className="h-11 w-full min-w-0 rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-base text-zinc-900 sm:h-10 sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-              />
-            </label>
-
-            <div className="flex items-end">
-              <button
-                type="button"
-                disabled={busy || !selectedCategoryId}
-                onClick={() => void handleManualStart()}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50 sm:h-10"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                手動で計測開始
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
+        </section>
+      )}
     </div>
   );
 }

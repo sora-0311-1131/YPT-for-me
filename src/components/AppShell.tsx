@@ -314,7 +314,6 @@ export function AppShell() {
               <SessionControls
                 activeSession={data.active_session}
                 reviewSessions={admin.reviewSessions}
-                categories={admin.categories}
                 onRefresh={refreshAll}
                 onUnauthorized={logout}
               />
