@@ -357,9 +357,9 @@ export function SpotsTab({
         className="space-y-4 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm sm:p-6 dark:border-zinc-800 dark:bg-zinc-900/70"
       >
         <div>
-          <h2 className="text-sm font-semibold">スポットを登録（完全非公開・入れ子時は最小半径優先）</h2>
+          <h2 className="text-sm font-semibold">スポットを登録（入れ子時は最小半径優先）</h2>
           <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-            公開ダッシュボードには「名前」のみ表示され、緯度・経度は公開 API に一切返却されません。
+            ダッシュボードには「名前」のみ表示され、緯度・経度は一切返却されません。
           </p>
         </div>
 
@@ -431,7 +431,7 @@ export function SpotsTab({
           </label>
 
           <label className="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-            <span>Wi-Fi SSID（任意・カンマ区切り可・非公開）</span>
+            <span>Wi-Fi SSID（任意・カンマ区切り可・ダッシュボード非表示）</span>
             <input
               type="text"
               value={wifiSsid}

@@ -310,7 +310,7 @@ export function SessionsTab({
           </div>
 
           <label className="flex flex-col gap-1 text-xs text-zinc-500 dark:text-zinc-400">
-            <span>メモ（任意・非公開）</span>
+            <span>メモ（任意・ダッシュボード非表示）</span>
             <input
               type="text"
               value={addMemo}
@@ -395,7 +395,7 @@ export function SessionsTab({
                         type="text"
                         value={editMemo}
                         onChange={(e) => setEditMemo(e.target.value)}
-                        placeholder="メモ（任意・非公開）"
+                        placeholder="メモ（任意・ダッシュボード非表示）"
                         className="h-11 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-base sm:h-9 sm:text-sm dark:border-zinc-700 dark:bg-zinc-950"
                       />
 

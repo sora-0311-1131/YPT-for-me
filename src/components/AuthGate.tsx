@@ -129,7 +129,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
               YPT for me
             </h1>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              HttpOnly セッション Cookie で保護されています
+              ログインすると、ダッシュボードと管理画面を使えます
             </p>
           </div>
         </div>
@@ -143,7 +143,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 type="password"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="API_SECRET を入力"
+                placeholder="パスコードを入力"
                 autoComplete="current-password"
                 className="h-11 w-full rounded-lg border border-zinc-200 bg-zinc-50 pl-9 pr-3 text-base text-zinc-900 outline-none focus:border-blue-500 sm:h-10 sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
               />

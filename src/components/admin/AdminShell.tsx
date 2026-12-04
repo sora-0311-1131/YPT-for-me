@@ -224,7 +224,7 @@ export function AdminShell({ onLogout }: AdminShellProps) {
               className="inline-flex h-9 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">ロック</span>
+              <span className="hidden sm:inline">ログアウト</span>
             </button>
           </div>
         </div>
