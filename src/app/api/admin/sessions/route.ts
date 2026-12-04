@@ -3,12 +3,19 @@ import { parseJsonObject } from "@/lib/admin-validation";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
 import { getAppSettings, parseOccurredAt, parseOptionalString } from "@/lib/study-service";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
-import { getDayType, getUnivPeriod } from "@/lib/time";
+import { getDayType, getLogicalDayBoundsUtc, getUnivPeriod } from "@/lib/time";
 import {
   toAdminSessionDto,
   type CategoryRow,
   type StudySessionRow,
 } from "@/lib/types";
+
+function isValidCalendarYmd(ymd: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+  const [y, m, d] = ymd.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() + 1 === m && date.getUTCDate() === d;
+}
 
 export async function GET(request: Request): Promise<NextResponse> {
   if (!isAuthorizedRequest(request)) {
@@ -18,6 +25,15 @@ export async function GET(request: Request): Promise<NextResponse> {
   const url = new URL(request.url);
   const needsReviewOnly = url.searchParams.get("needs_review") === "true";
   const unregisteredSpotOnly = url.searchParams.get("unregistered_spot") === "true";
+  const categoryFilter = parseOptionalString(url.searchParams.get("category_id")) ?? null;
+  const locationFilter = parseOptionalString(url.searchParams.get("location")) ?? null;
+  const dateFilter = parseOptionalString(url.searchParams.get("date")) ?? null;
+  if (dateFilter !== null && !isValidCalendarYmd(dateFilter)) {
+    return NextResponse.json(
+      { error: "date query parameter must be a valid YYYY-MM-DD calendar date." },
+      { status: 400 }
+    );
+  }
   const rawLimit = Number(url.searchParams.get("limit") ?? 50);
   const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200) : 50;
   const rawOffset = Number(url.searchParams.get("offset") ?? 0);
@@ -32,6 +48,18 @@ export async function GET(request: Request): Promise<NextResponse> {
 
   if (needsReviewOnly) {
     query = query.eq("needs_review", true);
+  }
+  if (categoryFilter) {
+    query = query.eq("category_id", categoryFilter);
+  }
+  if (locationFilter) {
+    query = query.eq("location_label", locationFilter);
+  }
+  if (dateFilter) {
+    // "date" is a logical date: the day starts at app_settings.day_boundary_hour (JST)
+    const settings = await getAppSettings(supabase);
+    const { startIso, endIso } = getLogicalDayBoundsUtc(dateFilter, settings.day_boundary_hour);
+    query = query.gte("started_at", startIso).lt("started_at", endIso);
   }
   if (unregisteredSpotOnly) {
     query = query

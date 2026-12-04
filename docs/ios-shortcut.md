@@ -346,7 +346,7 @@ iOS のショートカットには「通信エラーを受け止める」機能�
 | :--- | :--- |
 | `Unauthorized` / 401 | `Authorization` が `Bearer ` + `API_SECRET` か確認（半角スペース、余計な空白） |
 | リッチテキストを辞書に変換できなかった | URL の `[BASE]` の後ろや途中に**スペースや改行**が入っている |
-| 「No category available」/ 409 | `/admin` の Categories でカテゴリを1つ作る |
+| 「No category available」/ 409 | 画面の Categories タブでカテゴリを1つ作る |
 | 400 エラー | 本文の型違い。`latitude` / `longitude` は「数字」、他は「テキスト」 |
 | かざしても動かない | 画面が消えている。サイドボタンで点灯してからかざす |
 | 金属に貼ったら反応しない | 金属対応（アンチメタル）の NTAG215 シールを使う |

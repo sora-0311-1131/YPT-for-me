@@ -1,41 +1,60 @@
 "use client";
 
-import { Pencil, Plus, Save, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { Calendar, Cloud, MapPin, Pencil, Plus, RotateCcw, Save, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { isoToJstDatetimeLocal, jstDatetimeLocalToIso } from "@/lib/datetime-local";
-import { formatDurationHm, formatJstDateHm } from "@/lib/format";
-import type { AdminSessionDto, CategoryRow, SpotRow } from "@/lib/types";
+import {
+  formatDurationHm,
+  formatJstDateHm,
+  formatJstTimeHm,
+  formatWeatherLabel,
+} from "@/lib/format";
+import type { AdminSessionDto, CategoryRow, SpotRow, UnivPeriod } from "@/lib/types";
 
-interface SessionsTabProps {
-  sessions: AdminSessionDto[];
-  reviewSessions: AdminSessionDto[];
-  unregisteredSessions: AdminSessionDto[];
-  hasMore: boolean;
-  loadingMore: boolean;
+interface HistoryTabProps {
   categories: CategoryRow[];
   spots: SpotRow[];
-  onLoadMore: () => Promise<void>;
+  /** Place names offered in the location filter. */
+  locations: string[];
+  univPeriods: UnivPeriod[];
+  reviewSessions: AdminSessionDto[];
+  unregisteredSessions: AdminSessionDto[];
+  /** Bumped whenever sessions change elsewhere (Realtime, start/stop) so the list reloads. */
+  refreshTick: number;
   onRefresh: () => Promise<void>;
   onUnauthorized: () => Promise<void> | void;
 }
 
 type SessionFilter = "all" | "needs_review" | "unregistered_spot";
 
-export function SessionsTab({
-  sessions,
-  reviewSessions,
-  unregisteredSessions,
-  hasMore,
-  loadingMore,
+const PAGE_SIZE = 50;
+
+/**
+ * Session history: filter by category / spot / logical date / status, and edit,
+ * delete or add sessions. Replaces the old read-only History and admin Sessions screens.
+ */
+export function HistoryTab({
   categories,
   spots,
-  onLoadMore,
+  locations,
+  univPeriods,
+  reviewSessions,
+  unregisteredSessions,
+  refreshTick,
   onRefresh,
   onUnauthorized,
-}: SessionsTabProps) {
+}: HistoryTabProps) {
   const activeCategories = categories.filter((c) => !c.is_archived);
 
   const [filter, setFilter] = useState<SessionFilter>("all");
+  const [selectedCategoryId, setSelectedCategoryId] = useState("");
+  const [selectedLocation, setSelectedLocation] = useState("");
+  const [selectedDate, setSelectedDate] = useState("");
+  const [sessions, setSessions] = useState<AdminSessionDto[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [addCategoryId, setAddCategoryId] = useState(activeCategories[0]?.id ?? "");
   const [addSpotId, setAddSpotId] = useState("");
@@ -56,12 +75,93 @@ export function SessionsTab({
 
   const jsonHeaders = { "Content-Type": "application/json" };
 
-  const filtered =
-    filter === "needs_review"
-      ? reviewSessions
-      : filter === "unregistered_spot"
-        ? unregisteredSessions
-        : sessions;
+  const periodLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of univPeriods) map.set(p.key, p.label);
+    return map;
+  }, [univPeriods]);
+
+  const hasFilter = Boolean(selectedCategoryId || selectedLocation || selectedDate);
+
+  const buildQuery = useCallback(
+    (offset: number) => {
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+      if (filter === "needs_review") params.set("needs_review", "true");
+      if (filter === "unregistered_spot") params.set("unregistered_spot", "true");
+      if (selectedCategoryId) params.set("category_id", selectedCategoryId);
+      if (selectedLocation) params.set("location", selectedLocation);
+      if (selectedDate) params.set("date", selectedDate);
+      return `/api/admin/sessions?${params.toString()}`;
+    },
+    [filter, selectedCategoryId, selectedLocation, selectedDate]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError(null);
+
+    fetch(buildQuery(0), {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (res.status === 401) {
+          await onUnauthorized();
+          return;
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as { sessions: AdminSessionDto[]; has_more?: boolean };
+        setSessions(json.sessions);
+        setHasMore(Boolean(json.has_more));
+      })
+      .catch((err) => {
+        if ((err as Error).name === "AbortError") return;
+        setLoadError("履歴の読み込みに失敗しました。");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [buildQuery, refreshTick, onUnauthorized]);
+
+  const handleLoadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const res = await fetch(buildQuery(sessions.length), {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (res.status === 401) {
+        await onUnauthorized();
+        return;
+      }
+      if (!res.ok) {
+        setLoadError("追加の履歴の読み込みに失敗しました。");
+        return;
+      }
+      const json = (await res.json()) as { sessions: AdminSessionDto[]; has_more?: boolean };
+      setSessions((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...json.sessions.filter((x) => !seen.has(x.id))];
+      });
+      setHasMore(Boolean(json.has_more));
+    } catch {
+      setLoadError("通信エラーにより追加の履歴を読み込めませんでした。");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const resetFilters = () => {
+    setSelectedCategoryId("");
+    setSelectedLocation("");
+    setSelectedDate("");
+  };
+
+  const totalSec = sessions.reduce((sum, x) => sum + (x.duration_sec ?? 0), 0);
 
   const handleAddSession = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -211,7 +311,7 @@ export function SessionsTab({
         <div className="grid grid-cols-3 items-center gap-1 rounded-xl bg-zinc-200/70 p-1 sm:flex dark:bg-zinc-900">
           {(
             [
-              { key: "all", label: `すべて (${sessions.length}${hasMore ? "+" : ""})` },
+              { key: "all", label: "すべて" },
               {
                 key: "needs_review",
                 label: `要確認 (${reviewSessions.length})`,
@@ -246,6 +346,83 @@ export function SessionsTab({
           手動セッションを追加
         </button>
       </div>
+
+      {/* Filters */}
+      <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            <span>カテゴリ</span>
+            <select
+              value={selectedCategoryId}
+              onChange={(e) => setSelectedCategoryId(e.target.value)}
+              className="h-11 w-full min-w-0 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 text-base text-zinc-900 sm:h-9 sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+            >
+              <option value="">すべて</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                  {cat.is_archived ? "（アーカイブ）" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            <span>スポット</span>
+            <select
+              value={selectedLocation}
+              onChange={(e) => setSelectedLocation(e.target.value)}
+              className="h-11 w-full min-w-0 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 text-base text-zinc-900 sm:h-9 sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+            >
+              <option value="">すべて</option>
+              {locations.map((loc) => (
+                <option key={loc} value={loc}>
+                  {loc}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            <span>論理日付</span>
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="h-11 w-full min-w-0 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 text-base text-zinc-900 sm:h-9 sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+            />
+          </label>
+
+          <div className="flex items-end justify-between gap-2">
+            <div className="text-xs text-zinc-500 dark:text-zinc-400">
+              <div>
+                {sessions.length}
+                {hasMore ? "+" : ""}件
+              </div>
+              <div className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">
+                {hasMore ? "表示分 計 " : "計 "}
+                {formatDurationHm(totalSec)}
+              </div>
+            </div>
+            {hasFilter && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex h-11 items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 sm:h-9 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                クリア
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {loadError && (
+        <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+          {loadError}
+        </div>
+      )}
 
       {/* Add Form */}
       {showAddForm && (
@@ -341,13 +518,19 @@ export function SessionsTab({
 
       {/* Sessions list */}
       <section className="rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70">
-        {filtered.length === 0 ? (
+        {loading ? (
+          <div className="space-y-3 p-4">
+            <div className="h-14 animate-pulse rounded-xl bg-zinc-100 dark:bg-zinc-800" />
+            <div className="h-14 animate-pulse rounded-xl bg-zinc-100 dark:bg-zinc-800" />
+            <div className="h-14 animate-pulse rounded-xl bg-zinc-100 dark:bg-zinc-800" />
+          </div>
+        ) : sessions.length === 0 ? (
           <div className="p-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
-            該当するセッションがありません。
+            条件に一致するセッションがありません。
           </div>
         ) : (
           <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
-            {filtered.map((s) => {
+            {sessions.map((s) => {
               const isEditing = editingId === s.id;
               return (
                 <li key={s.id} className="p-4">
@@ -440,9 +623,20 @@ export function SessionsTab({
                             style={{ backgroundColor: s.category_color }}
                           />
                           <span className="text-sm font-semibold">{s.category_name}</span>
-                          <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                            @ {s.location_label}
+                          <span className="inline-flex items-center gap-1 text-xs text-zinc-500 dark:text-zinc-400">
+                            <MapPin className="h-3 w-3" />
+                            {s.location_label}
                           </span>
+                          {s.ended_at === null && (
+                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              計測中
+                            </span>
+                          )}
+                          {s.univ_period && (
+                            <span className="rounded-md bg-zinc-100 px-2 py-0.5 text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+                              {periodLabelMap.get(s.univ_period) ?? s.univ_period}
+                            </span>
+                          )}
                           {s.needs_review && (
                             <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                               要確認
@@ -459,10 +653,21 @@ export function SessionsTab({
                             </span>
                           )}
                         </div>
-                        <div className="font-mono text-xs text-zinc-500 dark:text-zinc-400">
-                          {formatJstDateHm(s.started_at)} 〜{" "}
-                          {s.ended_at ? formatJstDateHm(s.ended_at) : "計測中"}{" "}
-                          {s.duration_sec !== null && `(${formatDurationHm(s.duration_sec)})`}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+                          <span className="inline-flex items-center gap-1 font-mono">
+                            <Calendar className="h-3 w-3" />
+                            {formatJstDateHm(s.started_at)}
+                            {" 〜 "}
+                            {s.ended_at ? formatJstTimeHm(s.ended_at) : "現在"}
+                            {s.duration_sec !== null && ` (${formatDurationHm(s.duration_sec)})`}
+                          </span>
+                          {(s.weather_code !== null || s.temperature_c !== null) && (
+                            <span className="inline-flex items-center gap-1">
+                              <Cloud className="h-3 w-3" />
+                              {formatWeatherLabel(s.weather_code)}
+                              {s.temperature_c !== null && ` ${Math.round(s.temperature_c)}°C`}
+                            </span>
+                          )}
                         </div>
                         {s.memo && (
                           <div className="text-xs text-zinc-700 dark:text-zinc-300">
@@ -499,12 +704,12 @@ export function SessionsTab({
         )}
       </section>
 
-      {filter === "all" && hasMore && (
+      {hasMore && !loading && (
         <div className="flex justify-center">
           <button
             type="button"
             disabled={loadingMore}
-            onClick={() => void onLoadMore()}
+            onClick={() => void handleLoadMore()}
             className="rounded-lg border border-zinc-200 bg-white px-4 py-2 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
             {loadingMore ? "読み込み中..." : "過去のセッションをさらに読み込む"}

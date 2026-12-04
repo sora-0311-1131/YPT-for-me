@@ -129,7 +129,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
               YPT for me
             </h1>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              ログインすると、ダッシュボードと管理画面を使えます
+              ログインすると、計測の閲覧と編集ができます
             </p>
           </div>
         </div>

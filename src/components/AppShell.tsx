@@ -1,23 +1,50 @@
 "use client";
 
-import { BarChart3, Clock, History, LogOut, RefreshCw, Settings } from "lucide-react";
-import Link from "next/link";
+import {
+  BarChart3,
+  Clock,
+  History,
+  LogOut,
+  MapPin,
+  RefreshCw,
+  Settings,
+  Tags,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/AuthGate";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import type { CategoryBreakdownItem, PublicDashboardResponse } from "@/lib/dashboard-service";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { addDaysToYmd, getLogicalDayBoundsUtc, getOverlapSeconds } from "@/lib/time";
-import { AnalyticsView } from "./AnalyticsView";
-import { CategoryBreakdown } from "./CategoryBreakdown";
-import { HistoryView } from "./HistoryView";
-import { KpiSummary } from "./KpiSummary";
-import { TimerCard } from "./TimerCard";
+import { CategoriesTab } from "./admin/CategoriesTab";
+import { SettingsTab } from "./admin/SettingsTab";
+import { SpotsTab } from "./admin/SpotsTab";
+import { useAdminData } from "./admin/useAdminData";
+import { AnalyticsView } from "./dashboard/AnalyticsView";
+import { CategoryBreakdown } from "./dashboard/CategoryBreakdown";
+import { KpiSummary } from "./dashboard/KpiSummary";
+import { TimerCard } from "./dashboard/TimerCard";
+import { HistoryTab } from "./HistoryTab";
+import { SessionControls } from "./SessionControls";
 
-type TabKey = "overview" | "analytics" | "history";
+type TabKey = "overview" | "analytics" | "history" | "categories" | "spots" | "settings";
 
-export function DashboardShell() {
+const TABS = [
+  { key: "overview", label: "Overview", icon: Clock },
+  { key: "analytics", label: "Analytics", icon: BarChart3 },
+  { key: "history", label: "History", icon: History },
+  { key: "categories", label: "Categories", icon: Tags },
+  { key: "spots", label: "Spots", icon: MapPin },
+  { key: "settings", label: "Settings", icon: Settings },
+] as const;
+
+/**
+ * The single signed-in screen: live timer and controls, analytics, session history,
+ * and the category / spot / settings editors.
+ */
+export function AppShell() {
   const { logout } = useAuth();
+  const admin = useAdminData(logout);
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
   const [data, setData] = useState<PublicDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,6 +74,12 @@ export function DashboardShell() {
     }
   }, [logout]);
 
+  // Refresh everything after an edit (dashboard numbers, history list, editor data)
+  const { reload: reloadAdmin } = admin;
+  const refreshAll = useCallback(async () => {
+    await Promise.all([fetchDashboard(), reloadAdmin()]);
+  }, [fetchDashboard, reloadAdmin]);
+
   // Initial load + visibility refresh
   useEffect(() => {
     const controller = new AbortController();
@@ -54,7 +87,7 @@ export function DashboardShell() {
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        void fetchDashboard();
+        void refreshAll();
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -63,28 +96,32 @@ export function DashboardShell() {
       controller.abort();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [fetchDashboard]);
+  }, [fetchDashboard, refreshAll]);
 
   // Privacy-safe Realtime subscription on study_realtime_signals
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
     if (!supabase) return;
 
+    // One edit can fire several signals (e.g. a bulk reapply): coalesce them into one refresh
+    let timer: number | undefined;
     const channel = supabase
       .channel("public-study-signals")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "study_realtime_signals" },
         () => {
-          void fetchDashboard();
+          window.clearTimeout(timer);
+          timer = window.setTimeout(() => void refreshAll(), 400);
         }
       )
       .subscribe();
 
     return () => {
+      window.clearTimeout(timer);
       void supabase.removeChannel(channel);
     };
-  }, [fetchDashboard]);
+  }, [refreshAll]);
 
   // 1-second ticker when a session is active
   const activeStartedAt = data?.active_session?.started_at ?? null;
@@ -146,6 +183,8 @@ export function DashboardShell() {
     return base;
   }, [data, activeTodaySec]);
 
+  const reviewCount = admin.reviewSessions.length;
+
   const liveTodayTotalSec = (data?.today.completed_sec ?? 0) + activeTodaySec;
   const liveWeekTotalSec = (data?.week.completed_sec ?? 0) + activeWeekSec;
 
@@ -163,21 +202,15 @@ export function DashboardShell() {
           </div>
 
           <nav
-            aria-label="ダッシュボードタブ"
-            className="hidden items-center gap-1 rounded-xl bg-zinc-100 p-1 sm:flex dark:bg-zinc-900"
+            aria-label="メインタブ"
+            className="hidden items-center gap-1 rounded-xl bg-zinc-100 p-1 md:flex dark:bg-zinc-900"
           >
-            {(
-              [
-                { key: "overview", label: "Overview", icon: Clock },
-                { key: "analytics", label: "Analytics", icon: BarChart3 },
-                { key: "history", label: "History", icon: History },
-              ] as const
-            ).map(({ key, label, icon: Icon }) => (
+            {TABS.map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
                 type="button"
                 onClick={() => setActiveTab(key)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                   activeTab === key
                     ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-50"
                     : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
@@ -185,6 +218,11 @@ export function DashboardShell() {
               >
                 <Icon className="h-3.5 w-3.5" />
                 {label}
+                {key === "overview" && reviewCount > 0 && (
+                  <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">
+                    {reviewCount}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -192,20 +230,13 @@ export function DashboardShell() {
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => void fetchDashboard()}
+              onClick={() => void refreshAll()}
               aria-label="最新データを再読み込み"
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <RefreshCw className="h-4 w-4" />
             </button>
             <ThemeToggle />
-            <Link
-              href="/admin"
-              aria-label="管理画面"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-            >
-              <Settings className="h-4 w-4" />
-            </Link>
             <button
               type="button"
               onClick={() => void logout()}
@@ -218,14 +249,41 @@ export function DashboardShell() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 pb-24 pt-5 sm:px-6 sm:py-8">
-        {error && (
+      <main className="mx-auto max-w-5xl px-4 pb-24 pt-5 sm:px-6 md:py-8">
+        {(error || admin.error) && (
           <div className="mb-6 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300">
-            {error}
+            {error ?? admin.error}
           </div>
         )}
 
-        {loading && !data ? (
+        {activeTab === "categories" || activeTab === "spots" || activeTab === "settings" ? (
+          admin.loading ? (
+            <div className="space-y-4">
+              <div className="h-40 animate-pulse rounded-2xl bg-zinc-200 dark:bg-zinc-900" />
+              <div className="h-64 animate-pulse rounded-2xl bg-zinc-200 dark:bg-zinc-900" />
+            </div>
+          ) : activeTab === "categories" ? (
+            <CategoriesTab
+              categories={admin.categories}
+              onRefresh={refreshAll}
+              onUnauthorized={logout}
+            />
+          ) : activeTab === "spots" ? (
+            <SpotsTab
+              spots={admin.spots}
+              unregisteredSessions={admin.unregisteredSessions}
+              unregisteredWifiSsids={admin.unregisteredWifiSsids}
+              onRefresh={refreshAll}
+              onUnauthorized={logout}
+            />
+          ) : (
+            <SettingsTab
+              settings={admin.settings}
+              onRefresh={refreshAll}
+              onUnauthorized={logout}
+            />
+          )
+        ) : loading && !data ? (
           <div className="space-y-4">
             <div className="h-56 animate-pulse rounded-2xl bg-zinc-200 dark:bg-zinc-900" />
             <div className="grid gap-4 sm:grid-cols-3">
@@ -241,7 +299,7 @@ export function DashboardShell() {
             </p>
             <button
               type="button"
-              onClick={() => void fetchDashboard()}
+              onClick={() => void refreshAll()}
               className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white transition hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -256,6 +314,15 @@ export function DashboardShell() {
               longSessionWarnMin={data.settings_public.long_session_warn_min}
             />
 
+            {!admin.loading && (
+              <SessionControls
+                activeSession={data.active_session}
+                reviewSessions={admin.reviewSessions}
+                onRefresh={refreshAll}
+                onUnauthorized={logout}
+              />
+            )}
+
             <KpiSummary
               todayTotalSec={liveTodayTotalSec}
               todayGoalMin={data.today.goal_min}
@@ -268,12 +335,16 @@ export function DashboardShell() {
             <CategoryBreakdown items={liveTodayCategories} />
           </div>
         ) : activeTab === "history" ? (
-          <HistoryView
-            initialSessions={data.recent_sessions}
-            categories={data.categories}
+          <HistoryTab
+            categories={admin.categories}
+            spots={admin.spots}
             locations={data.locations}
             univPeriods={data.settings_public.univ_periods}
+            reviewSessions={admin.reviewSessions}
+            unregisteredSessions={admin.unregisteredSessions}
             refreshTick={refreshTick}
+            onRefresh={refreshAll}
+            onUnauthorized={logout}
           />
         ) : (
           <AnalyticsView refreshTick={refreshTick} />
@@ -283,36 +354,35 @@ export function DashboardShell() {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="モバイルナビゲーション"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/80 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden dark:border-zinc-800/80 dark:bg-zinc-950/90"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/80 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden dark:border-zinc-800/80 dark:bg-zinc-950/90"
       >
-        <div className="grid grid-cols-3">
-          {(
-            [
-              { key: "overview", label: "Overview", icon: Clock },
-              { key: "analytics", label: "Analytics", icon: BarChart3 },
-              { key: "history", label: "History", icon: History },
-            ] as const
-          ).map(({ key, label, icon: Icon }) => {
+        <div className="grid grid-cols-6">
+          {TABS.map(({ key, label, icon: Icon }) => {
             const active = activeTab === key;
             return (
               <button
                 key={key}
                 type="button"
                 onClick={() => setActiveTab(key)}
-                className={`flex h-14 flex-col items-center justify-center gap-1 text-[11px] font-medium transition ${
+                className={`relative flex h-14 min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-[10px] font-medium transition ${
                   active
                     ? "text-blue-600 dark:text-blue-400"
                     : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                 }`}
               >
                 <span
-                  className={`inline-flex items-center justify-center rounded-full px-3.5 py-0.5 transition ${
+                  className={`relative inline-flex items-center justify-center rounded-full px-2.5 py-0.5 transition ${
                     active ? "bg-blue-500/12 dark:bg-blue-400/15" : ""
                   }`}
                 >
                   <Icon className="h-4 w-4" />
+                  {key === "overview" && reviewCount > 0 && (
+                    <span className="absolute -right-1.5 -top-1 rounded-full bg-amber-500 px-1 text-[9px] font-bold leading-tight text-white">
+                      {reviewCount}
+                    </span>
+                  )}
                 </span>
-                <span>{label}</span>
+                <span className="max-w-full truncate">{label}</span>
               </button>
             );
           })}

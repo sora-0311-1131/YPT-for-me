@@ -2,7 +2,7 @@
 
 NFCタグ（PC貼付シール / ICOCA）× iOSショートカット × Next.js + Supabase で構築する、自分専用の学習・作業トラッカー。
 
-物理トリガーに iPhone をかざすだけで、**iOS の勉強用「集中モード」ON/OFF** と **Supabase への学習セッション打刻（高精度位置情報・気象・大学時限の自動付与付き）** を同時に実行し、ダッシュボード（`/`）でのリアルタイム計測・分析と、管理画面（`/admin`）での柔軟なカスタマイズ・補正を行う。どちらもパスコードでログインしたときだけ使える。
+物理トリガーに iPhone をかざすだけで、**iOS の勉強用「集中モード」ON/OFF** と **Supabase への学習セッション打刻（高精度位置情報・気象・大学時限の自動付与付き）** を同時に実行し、一つの画面（`/`）でリアルタイム計測・分析・履歴の編集・各種設定を行う。パスコードでログインしたときだけ使える。
 
 ## 技術スタック
 
@@ -14,7 +14,7 @@ NFCタグ（PC貼付シール / ICOCA）× iOSショートカット × Next.js +
 
 ## ドキュメント
 
-- [docs/spec.md](docs/spec.md) — 技術仕様書完全版（アーキテクチャ、DB設計、API仕様、オフライン同期、iOSショートカット設計、`/`・`/admin` 画面設計、ディレクトリ構成）
+- [docs/spec.md](docs/spec.md) — 技術仕様書完全版（アーキテクチャ、DB設計、API仕様、オフライン同期、iOSショートカット設計、`/` 画面設計、ディレクトリ構成）
 
 > プロジェクトの目的・背景・生活習慣改革全体での位置づけ・LT登壇構想については、Notion 個人ワークスペースの `🏷️ 01｜YPT for me` ページで管理。
 
@@ -24,9 +24,11 @@ NFCタグ（PC貼付シール / ICOCA）× iOSショートカット × Next.js +
   - 専用 Supabase プロジェクト作成＆マイグレーション（`app_settings`, `categories`, `spots`, `study_sessions`）
   - Next.js API Routes 実装（`status`, `start`, `stop`, `sync` ＋ スポット入れ子判定・気象・大学時限補完）＆ Vercel デプロイ
   - iOS ショートカット構築（オフラインキュー含む）＆ ICOCA / NFC シールでの実戦投入
-- **Phase 2（ダッシュボード `/` ＆ 管理画面 `/admin`、どちらもパスコード保護）**
-  - `/`（ダーク基調・ライト切替可）：リアルタイムタイマー（LT拡大ボタン付き）、Daily Goal プログレスバー、Streak（30分基準・設定可）、科目別グラフ、履歴一覧
-  - `/admin`（パスコード保護）：手動 Start/Stop、要確認セッション補正、履歴 CRUD、カテゴリ管理、スポット管理（未登録座標からの逆引き登録＆過去ログ一括再判定）、アプリ設定（日付境界・時限・目標時間等）
+- **Phase 2（画面 `/`、パスコード保護）**
+  - タブ構成：Overview / Analytics / History / Categories / Spots / Settings（`/admin` は `/` に転送）
+  - Overview（ダーク基調・ライト切替可）：リアルタイムタイマー（拡大表示ボタン付き）、計測中の手動終了と終了時刻の補正、要確認セッションの解消（開始は NFC タグのみ）、Daily Goal プログレスバー、Streak（30分基準・設定可）、科目別グラフ
+  - History：カテゴリ・スポット・日付・要確認・未登録スポットでの絞り込み、時刻・カテゴリ・スポット・メモの編集、手動追加、削除
+  - Categories / Spots / Settings：カテゴリ管理、スポット管理（未登録座標からの逆引き登録＆過去ログ一括再判定）、アプリ設定（日付境界・時限・目標時間等）
 - **Phase 3（Analytics タブ充実＆A4 LT仕上げ）**
   - GitHub草カレンダー、曜日×時間帯ヒートマップ、大学時限別グラフ、スポット別比較、天気・気圧帯別比較
 
@@ -37,7 +39,7 @@ NFCタグ（PC貼付シール / ICOCA）× iOSショートカット × Next.js +
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase プロジェクト URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase Anon Key（クライアント Realtime 購読用） |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase Service Role Key（API Route からの DB 操作用・サーバー限定） |
-| `API_SECRET` | iOS ショートカット、およびダッシュボード（`/`）・管理画面（`/admin`）のログイン用シークレット |
+| `API_SECRET` | iOS ショートカット、および画面（`/`）のログイン用シークレット |
 
 ## 開発・テスト手順
 
@@ -51,7 +53,7 @@ npm install
 ### 2. ローカル起動・画面確認
 ```bash
 npm run dev
-# ブラウザで http://localhost:3000（ダッシュボード） / http://localhost:3000/admin（管理画面）を確認。どちらも `API_SECRET` のパスコードでログインする
+# ブラウザで http://localhost:3000 を開き、`API_SECRET` のパスコードでログインして確認
 ```
 
 ### 3. コマンドでの検証

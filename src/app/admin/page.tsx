@@ -1,17 +1,6 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { AuthGate, useAuth } from "@/components/AuthGate";
-import { AdminShell } from "@/components/admin/AdminShell";
-
-function AdminScreen() {
-  const { logout } = useAuth();
-  return <AdminShell onLogout={logout} />;
-}
-
+/** The admin screen was merged into the main screen; keep old bookmarks working. */
 export default function AdminPage() {
-  return (
-    <AuthGate>
-      <AdminScreen />
-    </AuthGate>
-  );
+  redirect("/");
 }
