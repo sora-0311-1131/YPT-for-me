@@ -159,15 +159,29 @@ describe("buildAnalyticsSummary", () => {
   });
 });
 
+const AUTH_HEADERS = { Authorization: "Bearer admin-secret" };
+
 describe("GET /api/analytics route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.API_SECRET = "admin-secret";
   });
 
-  it("validates days parameter and serves public analytics", async () => {
-    expect((await getAnalytics(new Request("http://localhost/api/analytics?days=3"))).status).toBe(400);
-    expect((await getAnalytics(new Request("http://localhost/api/analytics?days=500"))).status).toBe(400);
-    expect((await getAnalytics(new Request("http://localhost/api/analytics?days="))).status).toBe(400);
+  it("rejects requests without a valid session (401)", async () => {
+    expect((await getAnalytics(new Request("http://localhost/api/analytics"))).status).toBe(401);
+    expect(
+      (
+        await getAnalytics(
+          new Request("http://localhost/api/analytics", { headers: { Authorization: "Bearer wrong" } })
+        )
+      ).status
+    ).toBe(401);
+  });
+
+  it("validates days parameter and serves analytics for an authorized request", async () => {
+    expect((await getAnalytics(new Request("http://localhost/api/analytics?days=3", { headers: AUTH_HEADERS }))).status).toBe(400);
+    expect((await getAnalytics(new Request("http://localhost/api/analytics?days=500", { headers: AUTH_HEADERS }))).status).toBe(400);
+    expect((await getAnalytics(new Request("http://localhost/api/analytics?days=", { headers: AUTH_HEADERS }))).status).toBe(400);
 
     mockGetPublicAnalyticsData.mockResolvedValueOnce({
       days: 30,
@@ -182,7 +196,7 @@ describe("GET /api/analytics route", () => {
       pressure: [],
     });
 
-    const ok = await getAnalytics(new Request("http://localhost/api/analytics?days=30"));
+    const ok = await getAnalytics(new Request("http://localhost/api/analytics?days=30", { headers: AUTH_HEADERS }));
     expect(ok.status).toBe(200);
     expect(mockGetPublicAnalyticsData).toHaveBeenCalledWith({ fake: true }, 30);
   });

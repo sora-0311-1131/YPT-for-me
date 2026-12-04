@@ -12,7 +12,7 @@
   - iPhone から送るのは `tag_id` と高精度 GPS（緯度・経度）のみ。
   - スポット名判定（入れ子対応）、天気・気温・気圧（Open-Meteo）、曜日・祝日・大学時限タグはすべてサーバー側で自動補完する。
 - **画面分離とプライバシー保護**:
-  - **公開ダッシュボード（`/`）**: 読み取り専用・完全公開（別端末閲覧＆LTライブデモ向け）。**緯度・経度（`latitude`, `longitude`）や `spots` の座標定義は公開 API / UI に一切返却しない**。
+  - **ダッシュボード（`/`）**: 読み取り専用。管理画面と同じパスコード（`API_SECRET`）でログインしたときだけ閲覧できる（`/api/dashboard`・`/api/analytics` も認証必須）。**緯度・経度（`latitude`, `longitude`）や `spots` の座標定義はダッシュボード用 API / UI に一切返却しない**。
   - **管理画面（`/admin`）**: パスコード（`API_SECRET`）保護。手動操作・履歴CRUD・要確認セッション補正・カテゴリ管理・スポット管理（未登録座標からの逆引き登録＆過去ログ一括再判定）・アプリ設定をすべて集約する。
 
 ---
@@ -37,7 +37,7 @@ flowchart TD
     COND -->|No: チェックアウト| STOP["② メニューなしで即 POST /api/study/stop"]
     STOP --> OFF["iOS 制御: 勉強用『集中モード』OFF<br>＋ 通知バナー（今回時間・今日合計）"]
 
-    START -.->|Supabase Realtime| PUB["公開ダッシュボード (/)<br>Overview / Analytics / History"]
+    START -.->|Supabase Realtime| PUB["ダッシュボード (/)<br>パスコード保護<br>Overview / Analytics / History"]
     STOP -.->|Supabase Realtime| PUB
     ADM["管理画面 (/admin)<br>パスコード保護"] -->|Bearer Auth| CRUD["手動操作・履歴CRUD・カテゴリ/スポット/設定 API"]
 ```

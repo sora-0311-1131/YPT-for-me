@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@/components/AuthGate";
 import { Calendar, Cloud, MapPin, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { PublicDashboardResponse } from "@/lib/dashboard-service";
@@ -21,6 +22,7 @@ export function HistoryView({
   univPeriods,
   refreshTick,
 }: HistoryViewProps) {
+  const { logout } = useAuth();
   const [selectedCategoryId, setSelectedCategoryId] = useState("");
   const [selectedLocation, setSelectedLocation] = useState("");
   const [selectedDate, setSelectedDate] = useState("");
@@ -60,6 +62,10 @@ export function HistoryView({
       signal: controller.signal,
     })
       .then(async (res) => {
+        if (res.status === 401) {
+          await logout();
+          return;
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as PublicDashboardResponse;
         setFilteredSessions(json.recent_sessions);
@@ -75,7 +81,7 @@ export function HistoryView({
       });
 
     return () => controller.abort();
-  }, [hasFilter, selectedCategoryId, selectedLocation, selectedDate, refreshTick]);
+  }, [hasFilter, selectedCategoryId, selectedLocation, selectedDate, refreshTick, logout]);
 
   const sessions = hasFilter ? (filteredSessions ?? []) : initialSessions;
   const totalSec = sessions.reduce((sum, s) => sum + (s.duration_sec ?? 0), 0);

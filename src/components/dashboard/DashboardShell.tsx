@@ -1,8 +1,9 @@
 "use client";
 
-import { BarChart3, Clock, History, Lock, RefreshCw } from "lucide-react";
+import { BarChart3, Clock, History, LogOut, RefreshCw, Settings } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/components/AuthGate";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import type { CategoryBreakdownItem, PublicDashboardResponse } from "@/lib/dashboard-service";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -16,6 +17,7 @@ import { TimerCard } from "./TimerCard";
 type TabKey = "overview" | "analytics" | "history";
 
 export function DashboardShell() {
+  const { logout } = useAuth();
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
   const [data, setData] = useState<PublicDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -26,6 +28,10 @@ export function DashboardShell() {
   const fetchDashboard = useCallback(async (signal?: AbortSignal) => {
     try {
       const res = await fetch("/api/dashboard", { cache: "no-store", signal });
+      if (res.status === 401) {
+        await logout();
+        return;
+      }
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
@@ -39,7 +45,7 @@ export function DashboardShell() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [logout]);
 
   // Initial load + visibility refresh
   useEffect(() => {
@@ -198,8 +204,16 @@ export function DashboardShell() {
               aria-label="管理画面"
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
             >
-              <Lock className="h-4 w-4" />
+              <Settings className="h-4 w-4" />
             </Link>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              aria-label="ログアウト"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
           </div>
         </div>
       </header>

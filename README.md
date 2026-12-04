@@ -2,7 +2,7 @@
 
 NFCタグ（PC貼付シール / ICOCA）× iOSショートカット × Next.js + Supabase で構築する、自分専用の学習・作業トラッカー。
 
-物理トリガーに iPhone をかざすだけで、**iOS の勉強用「集中モード」ON/OFF** と **Supabase への学習セッション打刻（高精度位置情報・気象・大学時限の自動付与付き）** を同時に実行し、公開ダッシュボード（`/`）でのリアルタイム計測・分析と、管理画面（`/admin`）での柔軟なカスタマイズ・補正を行う。
+物理トリガーに iPhone をかざすだけで、**iOS の勉強用「集中モード」ON/OFF** と **Supabase への学習セッション打刻（高精度位置情報・気象・大学時限の自動付与付き）** を同時に実行し、ダッシュボード（`/`）でのリアルタイム計測・分析と、管理画面（`/admin`）での柔軟なカスタマイズ・補正を行う。どちらもパスコードでログインしたときだけ使える。
 
 ## 技術スタック
 
@@ -24,7 +24,7 @@ NFCタグ（PC貼付シール / ICOCA）× iOSショートカット × Next.js +
   - 専用 Supabase プロジェクト作成＆マイグレーション（`app_settings`, `categories`, `spots`, `study_sessions`）
   - Next.js API Routes 実装（`status`, `start`, `stop`, `sync` ＋ スポット入れ子判定・気象・大学時限補完）＆ Vercel デプロイ
   - iOS ショートカット構築（オフラインキュー含む）＆ ICOCA / NFC シールでの実戦投入
-- **Phase 2（公開ダッシュボード `/` ＆ 管理画面 `/admin`）**
+- **Phase 2（ダッシュボード `/` ＆ 管理画面 `/admin`、どちらもパスコード保護）**
   - `/`（ダーク基調・ライト切替可）：リアルタイムタイマー（LT拡大ボタン付き）、Daily Goal プログレスバー、Streak（30分基準・設定可）、科目別グラフ、履歴一覧
   - `/admin`（パスコード保護）：手動 Start/Stop、要確認セッション補正、履歴 CRUD、カテゴリ管理、スポット管理（未登録座標からの逆引き登録＆過去ログ一括再判定）、アプリ設定（日付境界・時限・目標時間等）
 - **Phase 3（Analytics タブ充実＆A4 LT仕上げ）**
@@ -37,7 +37,7 @@ NFCタグ（PC貼付シール / ICOCA）× iOSショートカット × Next.js +
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase プロジェクト URL |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase Anon Key（クライアント Realtime 購読用） |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase Service Role Key（API Route からの DB 操作用・サーバー限定） |
-| `API_SECRET` | iOS ショートカット / `/admin` 書き込み操作の認証用シークレット |
+| `API_SECRET` | iOS ショートカット、およびダッシュボード（`/`）・管理画面（`/admin`）のログイン用シークレット |
 
 ## 開発・テスト手順
 
@@ -51,7 +51,7 @@ npm install
 ### 2. ローカル起動・画面確認
 ```bash
 npm run dev
-# ブラウザで http://localhost:3000（公開ダッシュボード） / http://localhost:3000/admin（管理画面）を確認
+# ブラウザで http://localhost:3000（ダッシュボード） / http://localhost:3000/admin（管理画面）を確認。どちらも `API_SECRET` のパスコードでログインする
 ```
 
 ### 3. コマンドでの検証
