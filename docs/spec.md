@@ -11,9 +11,9 @@
 - **iPhone 側を軽く、サーバー側でリッチに補完**:
   - iPhone から送るのは `tag_id` と高精度 GPS（緯度・経度）のみ。
   - スポット名判定（入れ子対応）、天気・気温・気圧（Open-Meteo）、曜日・祝日・大学時限タグはすべてサーバー側で自動補完する。
-- **画面分離とプライバシー保護**:
-  - **ダッシュボード（`/`）**: 読み取り専用。管理画面と同じパスコード（`API_SECRET`）でログインしたときだけ閲覧できる（`/api/dashboard`・`/api/analytics` も認証必須）。**緯度・経度（`latitude`, `longitude`）や `spots` の座標定義はダッシュボード用 API / UI に一切返却しない**。
-  - **管理画面（`/admin`）**: パスコード（`API_SECRET`）保護。手動操作・履歴CRUD・要確認セッション補正・カテゴリ管理・スポット管理（未登録座標からの逆引き登録＆過去ログ一括再判定）・アプリ設定をすべて集約する。
+- **画面とプライバシー保護**:
+  - 画面は `/` の一つだけで、パスコード（`API_SECRET`）でログインしたときだけ使える（`/api/dashboard`・`/api/analytics`・`/api/admin/*` も認証必須）。`/admin` は `/` に転送する。
+  - **緯度・経度（`latitude`, `longitude`）や `spots` の座標定義は、概要・分析用の API（`/api/dashboard`・`/api/analytics`）には返さない**。座標は編集用の API（`/api/admin/*`）だけが返す。
 
 ---
 
@@ -243,11 +243,11 @@ create index study_sessions_needs_review_idx on study_sessions (needs_review) wh
 - **History タブ**:
   - 日付・カテゴリ・スポットで絞り込めるセッション履歴一覧（座標非表示）。
 
-### 6.2 管理画面（`/admin`）
-未認証時はパスコード入力画面のみ表示（成功後は `localStorage` に保持、ログアウトボタン付き）。
+### 6.2 編集機能（同じ `/` 画面のタブ）
+未認証時はパスコード入力画面のみ表示（成功後は HttpOnly Cookie に保持、ログアウトボタン付き）。
 
-- **Control**: 手動 Start / Stop（カテゴリ・スポット・メモ選択可）、**要確認アラート**（6時間超計測中セッション・`needs_review = true` のセッションを最上部に表示して即補正）。
-- **Sessions**: セッション一覧の時刻修正・メモ追記・カテゴリ/スポット変更・手動追加・削除（LTデモセッションのワンクリック削除含む）。
+- **Overview 内の「計測の操作」**: 手動 Start / Stop（カテゴリ・メモ選択可）、終了し忘れの終了時刻補正、**要確認アラート**（`needs_review = true` のセッションを表示して即補正）。
+- **History**: カテゴリ・スポット・論理日付・要確認・未登録スポットでの絞り込み、時刻修正・メモ追記・カテゴリ/スポット変更・手動追加・削除（LTデモセッションのワンクリック削除含む）。
 - **Categories**: 科目の追加・色変更・並び替え・アーカイブ。
 - **Spots**: スポット一覧・追加・編集・削除。**「未登録座標のセッション一覧」から 1クリックで名前＋半径を指定して新スポット登録＆過去ログ一括再判定**。
 - **Settings**: 日付境界（デフォルト4時）、Streak最低分数（デフォルト30分）、平日/休日目標時間、長時間警告しきい値、大学時限レンジの編集。
@@ -259,12 +259,12 @@ create index study_sessions_needs_review_idx on study_sessions (needs_review) wh
 ```text
 src/
 ├── app/
-│   ├── page.tsx                  # 公開ダッシュボード (/)
+│   ├── page.tsx                  # ログイン後の画面 (/)
 │   ├── admin/
-│   │   └── page.tsx              # 管理画面 (/admin)
+│   │   └── page.tsx              # / へ転送（旧ブックマーク用）
 │   └── api/
-│       ├── dashboard/route.ts    # 公開 Overview / History 用
-│       ├── analytics/route.ts    # 公開 Analytics 用
+│       ├── dashboard/route.ts    # Overview 用（座標・メモなし）
+│       ├── analytics/route.ts    # Analytics 用
 │       ├── study/
 │       │   ├── status/route.ts   # iOS: 状態＋カテゴリ取得
 │       │   ├── start/route.ts    # iOS: 開始打刻（補完付き）
@@ -279,8 +279,12 @@ src/
 │           ├── spots/[id]/reapply/route.ts
 │           └── settings/route.ts
 ├── components/
-│   ├── dashboard/                # TimerCard, KpiSummary, CategoryBreakdown, AnalyticsCharts, HistoryList
-│   └── admin/                    # AdminGate, ManualControl, ReviewBanner, SessionManager, CategoryManager, SpotManager, SettingsForm
+│   ├── AuthGate.tsx              # 共通ログイン
+│   ├── AppShell.tsx              # ヘッダー・タブ・データ読み込み
+│   ├── SessionControls.tsx       # 計測の操作・要確認アラート（Overview 内）
+│   ├── HistoryTab.tsx            # 履歴の絞り込み・編集・追加・削除
+│   ├── dashboard/                # TimerCard, KpiSummary, CategoryBreakdown, AnalyticsView
+│   └── admin/                    # CategoriesTab, SpotsTab, SettingsTab, useAdminData
 └── lib/
     ├── supabase/                 # server.ts (service_role), client.ts (anon/realtime)
     ├── auth.ts                   # Bearer トークン検証

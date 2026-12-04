@@ -12,7 +12,6 @@ import {
   Sun,
   Timer,
 } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatDurationHms, formatJstTimeHm, formatWeatherLabel } from "@/lib/format";
 import type { PublicSessionDto } from "@/lib/types";
@@ -142,15 +141,9 @@ export function TimerCard({ activeSession, elapsedSec, longSessionWarnMin }: Tim
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>
-                計測時間が {Math.round(longSessionWarnMin / 60)}時間を超えています。終了し忘れの場合は管理画面から補正できます。
+                計測時間が {Math.round(longSessionWarnMin / 60)}時間を超えています。終了し忘れの場合は下の「計測の操作」から終了時刻を補正できます。
               </span>
             </div>
-            <Link
-              href="/admin"
-              className="font-semibold underline underline-offset-2 hover:opacity-80"
-            >
-              管理画面へ →
-            </Link>
           </div>
         )}
       </section>

@@ -331,4 +331,58 @@ describe("/api/admin/* routes", () => {
     expect(res.status).toBe(500);
     expect(update).not.toHaveBeenCalled();
   });
+
+  it("GET /api/admin/sessions applies category, location and logical-date filters", async () => {
+    const calls: Array<[string, ...unknown[]]> = [];
+    const query: Record<string, unknown> = {};
+    for (const method of ["select", "order", "range", "eq", "gte", "lt", "is", "or"]) {
+      query[method] = (...args: unknown[]) => {
+        calls.push([method, ...args]);
+        return query;
+      };
+    }
+    query.then = (resolve: (v: unknown) => unknown) => resolve({ data: [], error: null });
+
+    mockGetSupabaseAdmin.mockReturnValue({
+      from: (table: string) => {
+        if (table === "app_settings") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: { day_boundary_hour: 4 }, error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "categories") {
+          return { select: async () => ({ data: [], error: null }) };
+        }
+        return query;
+      },
+    });
+
+    const res = await getSessions(
+      new Request(
+        "http://localhost/api/admin/sessions?category_id=cat-1&location=%E5%9B%B3%E6%9B%B8%E9%A4%A8&date=2026-11-25",
+        { headers: AUTH_HEADERS }
+      )
+    );
+    expect(res.status).toBe(200);
+    expect(calls).toContainEqual(["eq", "category_id", "cat-1"]);
+    expect(calls).toContainEqual(["eq", "location_label", "図書館"]);
+    // Logical day 2026-11-25 starts at 04:00 JST (= 19:00 UTC the day before)
+    expect(calls).toContainEqual(["gte", "started_at", "2026-11-24T19:00:00.000Z"]);
+    expect(calls).toContainEqual(["lt", "started_at", "2026-11-25T19:00:00.000Z"]);
+  });
+
+  it("GET /api/admin/sessions rejects an invalid date filter", async () => {
+    for (const bad of ["2026/11/25", "2026-02-31", "2026-13-45"]) {
+      const res = await getSessions(
+        new Request(`http://localhost/api/admin/sessions?date=${encodeURIComponent(bad)}`, {
+          headers: AUTH_HEADERS,
+        })
+      );
+      expect(res.status).toBe(400);
+    }
+  });
 });

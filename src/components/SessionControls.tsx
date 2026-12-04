@@ -3,33 +3,34 @@
 import { AlertTriangle, CheckCircle2, Play, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import { isoToJstDatetimeLocal, jstDatetimeLocalToIso } from "@/lib/datetime-local";
-import { formatDurationHm, formatDurationHms, formatJstDateHm } from "@/lib/format";
-import type { AdminSessionDto, AppSettingsRow, CategoryRow } from "@/lib/types";
+import { formatDurationHm, formatJstDateHm } from "@/lib/format";
+import type { AdminSessionDto, CategoryRow, PublicSessionDto } from "@/lib/types";
 
-interface ControlTabProps {
-  sessions: AdminSessionDto[];
+interface SessionControlsProps {
+  /** The session currently being measured (taken from the dashboard, not a paged list). */
+  activeSession: PublicSessionDto | null;
   reviewSessions: AdminSessionDto[];
   categories: CategoryRow[];
-  settings: AppSettingsRow | null;
   onRefresh: () => Promise<void>;
   onUnauthorized: () => Promise<void> | void;
 }
 
-export function ControlTab({
-  sessions,
+/**
+ * Start / stop / fix the running session and resolve "needs review" sessions.
+ * Lives on the Overview tab under the timer.
+ */
+export function SessionControls({
+  activeSession,
   reviewSessions,
   categories,
-  settings,
   onRefresh,
   onUnauthorized,
-}: ControlTabProps) {
-  const activeSession = sessions.find((s) => s.ended_at === null) ?? null;
+}: SessionControlsProps) {
   const activeCategories = categories.filter((c) => !c.is_archived);
 
   const [selectedCategoryId, setSelectedCategoryId] = useState(activeCategories[0]?.id ?? "");
   const [memo, setMemo] = useState("");
   const [customEndLocal, setCustomEndLocal] = useState("");
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
@@ -38,19 +39,6 @@ export function ControlTab({
       setSelectedCategoryId(activeCategories[0].id);
     }
   }, [activeCategories, selectedCategoryId]);
-
-  useEffect(() => {
-    if (!activeSession) return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [activeSession]);
-
-  const elapsedSec = activeSession
-    ? Math.max(0, Math.floor((nowMs - new Date(activeSession.started_at).getTime()) / 1000))
-    : 0;
-  const warnMin = settings?.long_session_warn_min ?? 360;
-  const isLongActive = activeSession !== null && elapsedSec >= warnMin * 60;
 
   const jsonHeaders = { "Content-Type": "application/json" };
 
@@ -193,24 +181,13 @@ export function ControlTab({
         </div>
       )}
 
-      {/* Long session / needs_review alerts */}
-      {(isLongActive || reviewSessions.length > 0) && (
+      {/* needs_review alerts */}
+      {reviewSessions.length > 0 && (
         <section className="space-y-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-5">
           <div className="flex items-center gap-2 text-sm font-semibold text-amber-800 dark:text-amber-300">
             <AlertTriangle className="h-4 w-4" />
-            要確認アラート
+            要確認セッション（{reviewSessions.length}件）
           </div>
-
-          {isLongActive && activeSession && (
-            <div className="rounded-xl bg-white/80 p-4 text-xs text-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-200">
-              <p className="font-semibold">
-                現在計測中の「{activeSession.category_name}」が {Math.round(warnMin / 60)}時間を超えています（経過 {formatDurationHms(elapsedSec)}）。
-              </p>
-              <p className="mt-1 text-zinc-500 dark:text-zinc-400">
-                下の「終了時刻を指定して補正」から正しい終了時刻を設定できます。
-              </p>
-            </div>
-          )}
 
           {reviewSessions.map((s) => (
             <div
@@ -244,41 +221,20 @@ export function ControlTab({
       {/* Manual Start / Stop */}
       <section className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm sm:p-6 dark:border-zinc-800 dark:bg-zinc-900/70">
         <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-          手動タイマー操作
+          計測の操作
         </h2>
 
         {activeSession ? (
           <div className="mt-4 space-y-4 sm:space-y-5">
-            <div className="flex flex-col justify-between gap-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4 sm:flex-row sm:items-center dark:border-zinc-800 dark:bg-zinc-950">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: activeSession.category_color }}
-                  />
-                  <span className="text-sm font-semibold">{activeSession.category_name}</span>
-                  <span className="text-xs text-zinc-500 dark:text-zinc-400">
-                    @ {activeSession.location_label}
-                  </span>
-                </div>
-                <div className="mt-1 font-mono text-3xl font-bold tabular-nums">
-                  {formatDurationHms(elapsedSec)}
-                </div>
-                <div className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                  開始: {formatJstDateHm(activeSession.started_at)} JST
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleManualStopNow()}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-red-500 disabled:opacity-50 sm:w-auto"
-              >
-                <Square className="h-4 w-4 fill-current" />
-                今すぐ計測を終了
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleManualStopNow()}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-red-500 disabled:opacity-50 sm:w-auto"
+            >
+              <Square className="h-4 w-4 fill-current" />
+              今すぐ計測を終了
+            </button>
 
             <div className="rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
               <div className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
