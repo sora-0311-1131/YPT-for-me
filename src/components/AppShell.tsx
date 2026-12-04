@@ -87,7 +87,7 @@ export function AppShell() {
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        void fetchDashboard();
+        void refreshAll();
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -96,28 +96,32 @@ export function AppShell() {
       controller.abort();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [fetchDashboard]);
+  }, [fetchDashboard, refreshAll]);
 
   // Privacy-safe Realtime subscription on study_realtime_signals
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
     if (!supabase) return;
 
+    // One edit can fire several signals (e.g. a bulk reapply): coalesce them into one refresh
+    let timer: number | undefined;
     const channel = supabase
       .channel("public-study-signals")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "study_realtime_signals" },
         () => {
-          void fetchDashboard();
+          window.clearTimeout(timer);
+          timer = window.setTimeout(() => void refreshAll(), 400);
         }
       )
       .subscribe();
 
     return () => {
+      window.clearTimeout(timer);
       void supabase.removeChannel(channel);
     };
-  }, [fetchDashboard]);
+  }, [refreshAll]);
 
   // 1-second ticker when a session is active
   const activeStartedAt = data?.active_session?.started_at ?? null;

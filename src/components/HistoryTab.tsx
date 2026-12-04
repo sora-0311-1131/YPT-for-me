@@ -400,7 +400,8 @@ export function HistoryTab({
                 {hasMore ? "+" : ""}件
               </div>
               <div className="font-mono font-semibold text-zinc-800 dark:text-zinc-200">
-                計 {formatDurationHm(totalSec)}
+                {hasMore ? "表示分 計 " : "計 "}
+                {formatDurationHm(totalSec)}
               </div>
             </div>
             {hasFilter && (
