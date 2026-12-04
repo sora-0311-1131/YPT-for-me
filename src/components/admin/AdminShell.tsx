@@ -179,9 +179,9 @@ export function AdminShell({ onLogout }: AdminShellProps) {
               className="inline-flex h-9 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">公開画面</span>
+              <span className="hidden sm:inline">ダッシュボード</span>
             </Link>
-            <span className="truncate text-sm font-bold tracking-tight">YPT Admin</span>
+            <span className="truncate text-sm font-bold tracking-tight">YPT for me · 管理</span>
           </div>
 
           <nav className="hidden items-center gap-1 rounded-xl bg-zinc-100 p-1 md:flex dark:bg-zinc-900">
