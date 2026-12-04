@@ -14,6 +14,7 @@ import { GET as getCategories, POST as postCategory } from "../categories/route"
 import { DELETE as deleteSpot, GET as getSpots, POST as postSpot } from "../spots/route";
 import { POST as postReapplySpot } from "../spots/[id]/reapply/route";
 import { GET as getSettings, PATCH as patchSettings } from "../settings/route";
+import { POST as postReapplyPeriods } from "../settings/reapply-periods/route";
 
 const AUTH_HEADERS = { Authorization: "Bearer admin-secret" };
 
@@ -69,6 +70,7 @@ describe("/api/admin/* routes", () => {
     expect((await deleteSpot(new Request("http://localhost/api/admin/spots?id=1", { method: "DELETE" }))).status).toBe(401);
     expect((await postReapplySpot(new Request("http://localhost/api/admin/spots/1/reapply", { method: "POST" }), ctx)).status).toBe(401);
     expect((await getSettings(new Request("http://localhost/api/admin/settings"))).status).toBe(401);
+    expect((await postReapplyPeriods(new Request("http://localhost/api/admin/settings/reapply-periods", { method: "POST" }))).status).toBe(401);
   });
 
   it("POST /api/admin/verify succeeds with valid Bearer token", async () => {
@@ -229,5 +231,104 @@ describe("/api/admin/* routes", () => {
     expect(updatedSessions).toEqual([
       { id: "s1", spot_id: "library", location_label: "大学図書館" },
     ]);
+  });
+
+  it("POST /api/admin/settings/reapply-periods re-classifies sessions with the saved timetable", async () => {
+    const updated: Array<{ id: string; univ_period: string | null }> = [];
+    const sessions = [
+      // 10:00 JST -> p2 (was unclassified)
+      { id: "s1", started_at: "2026-11-25T01:00:00Z", univ_period: null },
+      // 09:00 JST -> p1 (already correct, no update)
+      { id: "s2", started_at: "2026-11-25T00:00:00Z", univ_period: "p1" },
+      // 22:00 JST -> outside all periods (stale key cleared)
+      { id: "s3", started_at: "2026-11-25T13:00:00Z", univ_period: "old_key" },
+      // 10:30 JST -> p2, but the update fails
+      { id: "s4", started_at: "2026-11-25T01:30:00Z", univ_period: null },
+    ];
+
+    mockGetSupabaseAdmin.mockReturnValue({
+      from: (table: string) => {
+        if (table === "app_settings") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    univ_periods: [
+                      { key: "p1", label: "1限", start: "08:50", end: "09:50" },
+                      { key: "p2", label: "2限", start: "09:50", end: "12:00" },
+                    ],
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "study_sessions") {
+          return {
+            select: () => ({
+              order: () => ({
+                limit: () => Promise.resolve({ data: sessions, error: null }),
+              }),
+            }),
+            update: (payload: { univ_period: string | null }) => ({
+              eq: async (_col: string, id: string) => {
+                if (id === "s4") return { error: { message: "db error" } };
+                updated.push({ id, ...payload });
+                return { error: null };
+              },
+            }),
+          };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    });
+
+    const res = await postReapplyPeriods(
+      new Request("http://localhost/api/admin/settings/reapply-periods", {
+        method: "POST",
+        headers: AUTH_HEADERS,
+      })
+    );
+
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({
+      evaluated_count: 4,
+      updated_count: 2,
+      failed_count: 1,
+      failed_session_ids: ["s4"],
+    });
+    expect(updated).toEqual([
+      { id: "s1", univ_period: "p2" },
+      { id: "s3", univ_period: null },
+    ]);
+  });
+
+  it("POST /api/admin/settings/reapply-periods aborts when settings cannot be loaded", async () => {
+    const update = vi.fn();
+    mockGetSupabaseAdmin.mockReturnValue({
+      from: (table: string) => {
+        if (table === "app_settings") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: { message: "down" } }),
+              }),
+            }),
+          };
+        }
+        return { update };
+      },
+    });
+
+    const res = await postReapplyPeriods(
+      new Request("http://localhost/api/admin/settings/reapply-periods", {
+        method: "POST",
+        headers: AUTH_HEADERS,
+      })
+    );
+    expect(res.status).toBe(500);
+    expect(update).not.toHaveBeenCalled();
   });
 });

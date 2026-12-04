@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, Save, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AppSettingsRow, UnivPeriod } from "@/lib/types";
 
@@ -21,6 +21,7 @@ export function SettingsTab({ settings, onRefresh, onUnauthorized }: SettingsTab
   const [periods, setPeriods] = useState<UnivPeriod[]>([]);
 
   const [busy, setBusy] = useState(false);
+  const [reapplying, setReapplying] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
   useEffect(() => {
@@ -55,6 +56,53 @@ export function SettingsTab({ settings, onRefresh, onUnauthorized }: SettingsTab
 
   const removePeriod = (index: number) => {
     setPeriods((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const hasUnsavedPeriods =
+    !!settings && JSON.stringify(periods) !== JSON.stringify(settings.univ_periods);
+
+  const handleReapplyPeriods = async () => {
+    if (hasUnsavedPeriods) {
+      setFeedback({ type: "error", text: "時限の変更が未保存です。先に「設定を保存」を押してください。" });
+      return;
+    }
+    if (!window.confirm("保存済みの時限で、過去の全セッションの時限を判定し直します。よろしいですか？")) {
+      return;
+    }
+
+    setReapplying(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/settings/reapply-periods", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (res.status === 401) {
+        await onUnauthorized();
+        return;
+      }
+      const json = (await res.json()) as {
+        error?: string;
+        evaluated_count?: number;
+        updated_count?: number;
+        failed_count?: number;
+      };
+      const counts = `評価 ${json.evaluated_count ?? 0} 件 / 更新 ${json.updated_count ?? 0} 件`;
+      if (!res.ok) {
+        const failed = json.failed_count ? ` / 失敗 ${json.failed_count} 件` : "";
+        setFeedback({
+          type: "error",
+          text: `${json.error ?? "時限の再適用に一部失敗しました。"}（${counts}${failed}）`,
+        });
+        return;
+      }
+      setFeedback({ type: "ok", text: `時限を再適用しました（${counts}）。` });
+      await onRefresh();
+    } catch {
+      setFeedback({ type: "error", text: "通信エラーが発生しました。" });
+    } finally {
+      setReapplying(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -250,14 +298,26 @@ export function SettingsTab({ settings, onRefresh, onUnauthorized }: SettingsTab
               日跨ぎ（例: 23:00 〜 04:00）も指定できます。
             </p>
           </div>
-          <button
-            type="button"
-            onClick={addPeriod}
-            className="inline-flex h-9 items-center gap-1 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 sm:h-8 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            行を追加
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleReapplyPeriods}
+              disabled={reapplying || busy}
+              title="保存済みの時限で過去の全セッションを判定し直します"
+              className="inline-flex h-9 items-center gap-1 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50 sm:h-8 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${reapplying ? "animate-spin" : ""}`} />
+              {reapplying ? "再適用中…" : "過去のセッションに再適用"}
+            </button>
+            <button
+              type="button"
+              onClick={addPeriod}
+              className="inline-flex h-9 items-center gap-1 rounded-lg border border-zinc-200 px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 sm:h-8 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              行を追加
+            </button>
+          </div>
         </div>
 
         <div className="space-y-3 sm:space-y-2.5">
