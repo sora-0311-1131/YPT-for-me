@@ -1,6 +1,17 @@
 "use client";
 
-import { AlertTriangle, Cloud, CloudRain, CloudSnow, MapPin, Maximize2, Minimize2, Sun, Timer } from "lucide-react";
+import {
+  AlertTriangle,
+  Cloud,
+  CloudRain,
+  CloudSnow,
+  Gauge,
+  MapPin,
+  Maximize2,
+  Minimize2,
+  Sun,
+  Timer,
+} from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatDurationHms, formatJstTimeHm, formatWeatherLabel } from "@/lib/format";
@@ -30,6 +41,16 @@ function WeatherBadge({
       <Icon className="h-3.5 w-3.5" />
       <span>{formatWeatherLabel(weatherCode)}</span>
       {temperatureC !== null && <span>{Math.round(temperatureC)}°C</span>}
+    </span>
+  );
+}
+
+function PressureBadge({ pressureHpa }: { pressureHpa: number | null }) {
+  if (pressureHpa === null) return null;
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+      <Gauge className="h-3.5 w-3.5" />
+      <span className="tabular-nums">{Math.round(pressureHpa)} hPa</span>
     </span>
   );
 }
@@ -89,7 +110,7 @@ export function TimerCard({ activeSession, elapsedSec, longSessionWarnMin }: Tim
             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
             <Maximize2 className="h-3.5 w-3.5" />
-            LT 拡大表示
+            拡大表示
           </button>
         </div>
 
@@ -98,7 +119,7 @@ export function TimerCard({ activeSession, elapsedSec, longSessionWarnMin }: Tim
             {activeSession ? formatDurationHms(elapsedSec) : "00:00:00"}
           </div>
 
-          {activeSession ? (
+          {activeSession && (
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
                 <MapPin className="h-3.5 w-3.5" />
@@ -108,14 +129,11 @@ export function TimerCard({ activeSession, elapsedSec, longSessionWarnMin }: Tim
                 weatherCode={activeSession.weather_code}
                 temperatureC={activeSession.temperature_c}
               />
+              <PressureBadge pressureHpa={activeSession.pressure_hpa} />
               <span className="text-xs text-zinc-500 dark:text-zinc-400">
                 開始 {formatJstTimeHm(activeSession.started_at)} JST
               </span>
             </div>
-          ) : (
-            <p className="mt-3 text-sm text-zinc-500 dark:text-zinc-400">
-              PC パームレストの NFC タグに iPhone をかざすと自動で計測が始まります
-            </p>
           )}
         </div>
 
@@ -141,7 +159,7 @@ export function TimerCard({ activeSession, elapsedSec, longSessionWarnMin }: Tim
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="LT プレゼン用タイマー表示"
+          aria-label="タイマー拡大表示"
           className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-zinc-950 p-4 text-zinc-50 sm:p-8"
         >
           <button
@@ -169,7 +187,7 @@ export function TimerCard({ activeSession, elapsedSec, longSessionWarnMin }: Tim
               </>
             ) : (
               <span className="rounded-full bg-zinc-800 px-4 py-1.5 text-sm font-medium text-zinc-400">
-                STANDBY — NFC タッチ待機中
+                STANDBY
               </span>
             )}
           </div>
@@ -188,6 +206,12 @@ export function TimerCard({ activeSession, elapsedSec, longSessionWarnMin }: Tim
                 <span>
                   {formatWeatherLabel(activeSession.weather_code)}{" "}
                   {Math.round(activeSession.temperature_c)}°C
+                </span>
+              )}
+              {activeSession.pressure_hpa !== null && (
+                <span className="inline-flex items-center gap-1.5 tabular-nums">
+                  <Gauge className="h-4 w-4" />
+                  {Math.round(activeSession.pressure_hpa)} hPa
                 </span>
               )}
             </div>
