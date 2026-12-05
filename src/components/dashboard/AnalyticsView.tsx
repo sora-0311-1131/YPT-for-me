@@ -2,7 +2,7 @@
 
 import { useAuth } from "@/components/AuthGate";
 import { Calendar, Cloud, Clock, Gauge, MapPin, TrendingDown } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CalendarDayItem, PublicAnalyticsResponse } from "@/lib/analytics-service";
 import { formatDurationHm } from "@/lib/format";
 
@@ -77,6 +77,14 @@ export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
 
     return () => controller.abort();
   }, [days, refreshTick, logout]);
+
+  // On narrow screens the calendar scrolls sideways: start at the latest weeks, not a year ago
+  const calendarScrollRef = useRef<HTMLDivElement>(null);
+  const hasData = data !== null;
+  useEffect(() => {
+    const el = calendarScrollRef.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [hasData]);
 
   // Build Sunday-start 7-row week columns for the 365-day contribution calendar
   const calendarWeeks = useMemo<Array<Array<CalendarDayItem | null>>>(() => {
@@ -183,7 +191,7 @@ export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto pb-1">
+        <div ref={calendarScrollRef} className="mt-4 overflow-x-auto pb-1">
           <div className="inline-flex gap-1">
             {calendarWeeks.map((week, wIdx) => (
               <div key={wIdx} className="flex flex-col gap-1">

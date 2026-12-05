@@ -251,7 +251,7 @@ export function AppShell() {
           <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-2 text-xs text-amber-800 sm:px-6 dark:text-amber-300">
             <span>
               <span className="font-semibold">デモ版</span>
-              ：中身はダミーデータです。編集はこのブラウザの中だけに反映され、再読み込みで元に戻ります。
+              ：中身はダミーです。自由に触ってOK、再読み込みで元に戻ります。
             </span>
             <button
               type="button"

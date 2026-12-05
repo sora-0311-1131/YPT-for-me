@@ -73,6 +73,7 @@ A4 LT（2026-12-07）で QR を配り、聞いている人に自分のスマホ�
 | `src/components/AuthGate.tsx` | ログイン画面を出さない。描画の前に `installDemoFetch()` を呼び、終わってから子要素を描画する。`useAuth().logout` は「デモをリセット」（ストアを初期化して再取得）にする。`AuthGate` / `useAuth` という名前は変えないので、使う側は変更不要 |
 | `src/components/AppShell.tsx` | ヘッダーの下にデモ用の帯を出す：「デモ版：編集はこのブラウザの中だけに反映されます。再読み込みで元に戻ります」＋「リセット」ボタン。ログアウトのアイコンはリセットのアイコンに変える |
 | `src/components/SessionControls.tsx` | 「iPhoneのショートカットを押して開始／終了」ボタンを常に出す（`POST /api/study/toggle` を呼ぶ）。計測中でないときは科目を選べる（初期値は「前回と同じ科目」）。本番では開始も終了もショートカットからなので、これはデモ専用 |
+| `src/components/dashboard/AnalyticsView.tsx` | スマホでは年間カレンダーが横スクロールになり、開いた時点では1年前（空の部分）が見えてしまう。データを読み込んだら右端（直近の週）までスクロールしておく。本番にもそのまま入れてよい変更 |
 | `src/middleware.ts`（新規） | `/api/*` へのリクエストに 404 を返す。デモ用デプロイのサーバー側 API を完全に閉じる |
 
 Realtime の購読は変更不要。`getSupabaseBrowserClient()` は環境変数がないと `null` を返し、`AppShell` はそのとき購読しない作りになっている。
@@ -174,7 +175,7 @@ Realtime の購読は変更不要。`getSupabaseBrowserClient()` は環境変数
 
 - **本物の API との形のずれ**：本物の route を写して作るので、細かい挙動（エラー文言、境界値）がずれる可能性はある。デモなので許容する
 - **バンドルサイズ**：デモ用のコードとダミーデータ生成がクライアントに載る。数十 KB 程度の見込みで、問題にならない
-- **`main` との差分**：既存ファイルへの変更は `AuthGate.tsx`・`AppShell.tsx`・`SessionControls.tsx` の 3 つに絞る。`main` を取り込むときに衝突するのはここだけ
+- **`main` との差分**：既存ファイルへの変更は `AuthGate.tsx`・`AppShell.tsx`・`SessionControls.tsx`・`AnalyticsView.tsx` の 4 つに絞る。`main` を取り込むときに衝突するのはここだけ
 - **QR の URL が広まる**：中身はダミーデータだけで、サーバー側の API も閉じているので、広まっても問題ない
 
 ## 11. LT のあとにやること
