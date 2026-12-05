@@ -10,8 +10,6 @@ import type { DemoState } from "./store";
 
 /** How many logical days of history the seed covers (Analytics defaults to 90 days). */
 export const SEED_DAYS = 90;
-/** Days before today that hold the "forgot to stop" session waiting for review. */
-export const REVIEW_DAY_OFFSET = 3;
 /** Days before today that hold sessions recorded at an unregistered Wi-Fi spot. */
 export const UNREGISTERED_DAY_OFFSETS = [5, 9] as const;
 export const UNREGISTERED_SSID = "friend-house-wifi";
@@ -138,7 +136,6 @@ interface SessionDraft {
   wifiSsid: string | null;
   latitude: number | null;
   longitude: number | null;
-  needsReview?: boolean;
 }
 
 export function createSeed(now: Date): DemoState {
@@ -163,10 +160,7 @@ export function createSeed(now: Date): DemoState {
     if (offset < GUARANTEED_STREAK_DAYS) count = Math.max(1, count);
 
     // Candidate start hours: weekdays follow the timetable, weekends start later
-    let slots = isWeekday ? [9, 13, 16.5, 20, 22.5] : [10, 14, 17, 21, 23];
-    if (offset === REVIEW_DAY_OFFSET) {
-      slots = slots.filter((h) => h < 18); // leave the evening free for the review session
-    }
+    const slots = isWeekday ? [9, 13, 16.5, 20, 22.5] : [10, 14, 17, 21, 23];
     const chosen = slots
       .map((h) => ({ h, r: rng() }))
       .sort((a, b) => a.r - b.r)
@@ -209,21 +203,6 @@ export function createSeed(now: Date): DemoState {
       prevEnd = new Date(start.getTime() + durationMin * MINUTE_MS);
     }
 
-    if (offset === REVIEW_DAY_OFFSET) {
-      // Forgot to stop in the lab: a long overnight session flagged for review
-      const lab = spotById.get("spot-lab") ?? null;
-      drafts.push({
-        start: jstDate(ymd, 20, 30),
-        durationMin: 9 * 60 + 40,
-        categoryId: "cat-dev",
-        spot: lab,
-        wifiSsid: lab?.wifi_ssid ?? null,
-        latitude: lab?.latitude ?? null,
-        longitude: lab?.longitude ?? null,
-        needsReview: true,
-      });
-    }
-
     if ((UNREGISTERED_DAY_OFFSETS as readonly number[]).includes(offset)) {
       // Studied at a friend's place: the Wi-Fi and coordinates match no registered spot
       const last = drafts[drafts.length - 1];
@@ -259,7 +238,7 @@ export function createSeed(now: Date): DemoState {
         ...weather,
         day_type: getDayType(draft.start, settings.day_boundary_hour),
         univ_period: getUnivPeriod(draft.start, settings.univ_periods),
-        needs_review: draft.needsReview ?? false,
+        needs_review: false,
         start_event_id: null,
         stop_event_id: null,
         started_at: startIso,

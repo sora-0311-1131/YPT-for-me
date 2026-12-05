@@ -34,8 +34,8 @@ describe("demo seed", () => {
     expect(seed.sessions.every((s) => new Date(s.ended_at!).getTime() <= now.getTime())).toBe(true);
   });
 
-  it("includes one session to review and two at an unregistered Wi-Fi spot", () => {
-    expect(seed.sessions.filter((s) => s.needs_review)).toHaveLength(1);
+  it("starts with nothing to review and two sessions at an unregistered Wi-Fi spot", () => {
+    expect(seed.sessions.filter((s) => s.needs_review)).toHaveLength(0);
     const unregistered = seed.sessions.filter(
       (s) => s.spot_id === null && s.wifi_ssid === UNREGISTERED_SSID
     );
@@ -118,11 +118,19 @@ describe("demo API", () => {
   });
 
   it("lists, filters and pages sessions", async () => {
+    const noReview = await call<{ sessions: AdminSessionDto[] }>(
+      "GET",
+      "/api/admin/sessions?needs_review=true&limit=200"
+    );
+    expect(noReview.json.sessions).toHaveLength(0);
+
+    const flagged = getDemoState().sessions[0];
+    await call("PATCH", `/api/admin/sessions/${flagged.id}`, { needs_review: true });
     const review = await call<{ sessions: AdminSessionDto[] }>(
       "GET",
       "/api/admin/sessions?needs_review=true&limit=200"
     );
-    expect(review.json.sessions).toHaveLength(1);
+    expect(review.json.sessions.map((s) => s.id)).toEqual([flagged.id]);
 
     const unregistered = await call<{ sessions: AdminSessionDto[] }>(
       "GET",
