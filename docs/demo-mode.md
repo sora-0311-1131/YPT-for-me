@@ -110,7 +110,7 @@ Realtime の購読は変更不要。`getSupabaseBrowserClient()` は環境変数
 
 **カテゴリ（5件）**：数学、英語、プログラミング、研究、読書（色はバラバラに）
 
-**スポット（4件）**：自宅（Home）、大学図書館（Univ）、研究室（Univ）、駅前カフェ（Other）
+**スポット（4件）**：自宅（Home）、大学図書館（Univ）、研究室（Univ）、駅前カフェ（Cafe）
 
 - 座標は実在の場所と結びつかない架空の値にする。Wi-Fi 名も `home-wifi`、`univ-library` のような架空のものにする
 

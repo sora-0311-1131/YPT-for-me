@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Square } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Smartphone, Square } from "lucide-react";
 import { useState } from "react";
 import { isoToJstDatetimeLocal, jstDatetimeLocalToIso } from "@/lib/datetime-local";
 import { formatDurationHm, formatJstDateHm } from "@/lib/format";
@@ -16,8 +16,8 @@ interface SessionControlsProps {
 
 /**
  * Stop / fix the running session and resolve "needs review" sessions.
- * Lives on the Overview tab under the timer. Sessions are started only from the
- * NFC tag (iOS shortcut), so there is deliberately no start button here.
+ * Lives on the Overview tab under the timer. In production sessions are started only
+ * from the iOS shortcut; the demo build adds a button that pretends the shortcut was pressed.
  */
 export function SessionControls({
   activeSession,
@@ -51,6 +51,29 @@ export function SessionControls({
         return;
       }
       setFeedback({ type: "ok", text: `計測を終了しました（${json.duration_min ?? 0}分）。` });
+      await onRefresh();
+    } catch {
+      setFeedback({ type: "error", text: "通信エラーが発生しました。" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Demo only: the same call the iOS shortcut makes (start when idle, stop when running)
+  const handleDemoShortcut = async () => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/study/toggle", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      const json = (await res.json()) as { error?: string; message?: string };
+      if (!res.ok) {
+        setFeedback({ type: "error", text: json.error ?? "開始に失敗しました。" });
+        return;
+      }
+      setFeedback({ type: "ok", text: json.message ?? "開始しました。" });
       await onRefresh();
     } catch {
       setFeedback({ type: "error", text: "通信エラーが発生しました。" });
@@ -122,12 +145,26 @@ export function SessionControls({
     }
   };
 
-  if (!activeSession && reviewSessions.length === 0 && !feedback) {
-    return null;
-  }
-
   return (
     <div className="space-y-6">
+      {!activeSession && (
+        <section className="rounded-2xl border border-blue-500/30 bg-blue-500/5 p-4 sm:p-6">
+          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">計測を始めてみる</h2>
+          <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
+            本番では iPhone のショートカットから開始します。デモではこのボタンで代わりに開始でき、場所・天気・時限も自動で付きます。
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleDemoShortcut()}
+            className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50 sm:w-auto"
+          >
+            <Smartphone className="h-4 w-4" />
+            iPhoneのショートカットを押したことにする
+          </button>
+        </section>
+      )}
+
       {feedback && (
         <div
           className={`rounded-xl border px-4 py-3 text-sm ${

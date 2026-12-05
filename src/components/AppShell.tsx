@@ -4,9 +4,9 @@ import {
   BarChart3,
   Clock,
   History,
-  LogOut,
   MapPin,
   RefreshCw,
+  RotateCcw,
   Settings,
   Tags,
 } from "lucide-react";
@@ -240,10 +240,25 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => void logout()}
-              aria-label="ログアウト"
+              aria-label="デモを最初の状態に戻す"
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
             >
-              <LogOut className="h-4 w-4" />
+              <RotateCcw className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div className="border-t border-amber-500/30 bg-amber-500/10">
+          <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-2 text-xs text-amber-800 sm:px-6 dark:text-amber-300">
+            <span>
+              <span className="font-semibold">デモ版</span>
+              ：中身はダミーデータです。編集はこのブラウザの中だけに反映され、再読み込みで元に戻ります。
+            </span>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="shrink-0 rounded-md border border-amber-500/40 px-2 py-1 font-medium transition hover:bg-amber-500/15"
+            >
+              リセット
             </button>
           </div>
         </div>
