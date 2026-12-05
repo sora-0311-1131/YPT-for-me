@@ -94,8 +94,8 @@ function seedSpots(): SpotRow[] {
   return [
     { id: "spot-home", name: "自宅", spot_group: "Home", latitude: 35.6581, longitude: 139.7017, radius_m: 50, wifi_ssid: "home-wifi", created_at: CREATED_AT },
     { id: "spot-library", name: "大学図書館", spot_group: "Univ", latitude: 35.7128, longitude: 139.7621, radius_m: 80, wifi_ssid: "univ-library", created_at: CREATED_AT },
-    { id: "spot-lab", name: "研究室", spot_group: "Univ", latitude: 35.7136, longitude: 139.7633, radius_m: 40, wifi_ssid: "lab-5g", created_at: CREATED_AT },
     { id: "spot-cafe", name: "駅前カフェ", spot_group: "Cafe", latitude: 35.6896, longitude: 139.7006, radius_m: 60, wifi_ssid: "cafe-free-wifi", created_at: CREATED_AT },
+    { id: "spot-mcd", name: "マクド", spot_group: "Cafe", latitude: 35.6912, longitude: 139.7024, radius_m: 45, wifi_ssid: "mcd-free-wifi", created_at: CREATED_AT },
   ];
 }
 
@@ -181,8 +181,8 @@ export function createSeed(now: Date): DemoState {
 
       const spotId: string =
         isWeekday && hour < 18
-          ? pickWeighted(rng, [["spot-library", 0.55], ["spot-lab", 0.35], ["spot-cafe", 0.1]])
-          : pickWeighted(rng, [["spot-home", 0.7], ["spot-cafe", 0.3]]);
+          ? pickWeighted(rng, [["spot-library", 0.75], ["spot-mcd", 0.15], ["spot-cafe", 0.1]])
+          : pickWeighted(rng, [["spot-home", 0.65], ["spot-mcd", 0.2], ["spot-cafe", 0.15]]);
       const spot = spotById.get(spotId) ?? null;
       const categoryId: string = pickWeighted(rng, [
         ["cat-assignment", isWeekday ? 0.3 : 0.15],
