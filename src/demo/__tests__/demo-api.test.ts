@@ -97,6 +97,26 @@ describe("demo API", () => {
     expect(again.status).toBe(404);
   });
 
+  it("starts with the picked subject and stops with a second press, like the shortcut", async () => {
+    const started = await call<{ action: string; category_name: string }>(
+      "POST",
+      "/api/study/toggle?category_id=cat-reading"
+    );
+    expect(started.status).toBe(201);
+    expect(started.json.category_name).toBe("読書");
+
+    const stopped = await call<{ action: string; category_name: string }>(
+      "POST",
+      "/api/study/toggle"
+    );
+    expect(stopped.status).toBe(200);
+    expect(stopped.json.action).toBe("stopped");
+    expect(stopped.json.category_name).toBe("読書");
+
+    const unknown = await call("POST", "/api/study/toggle?category_id=cat-missing");
+    expect(unknown.status).toBe(404);
+  });
+
   it("lists, filters and pages sessions", async () => {
     const review = await call<{ sessions: AdminSessionDto[] }>(
       "GET",

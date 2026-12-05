@@ -103,6 +103,9 @@ export function toggleStudy(request: Request): Response {
     .sort((a, b) => b.started_at.localeCompare(a.started_at))
     .find((s) => state.categories.some((c) => c.id === s.category_id && !c.is_archived));
   const fallback = state.categories.find((c) => !c.is_archived);
+  if (requestedCategoryId && !state.categories.some((c) => c.id === requestedCategoryId)) {
+    return error("Category not found.", 404);
+  }
   const categoryId = requestedCategoryId ?? lastUsed?.category_id ?? fallback?.id ?? null;
   const category = state.categories.find((c) => c.id === categoryId);
   if (!category) {

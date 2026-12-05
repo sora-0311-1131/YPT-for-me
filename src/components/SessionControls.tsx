@@ -4,28 +4,35 @@ import { AlertTriangle, CheckCircle2, Smartphone, Square } from "lucide-react";
 import { useState } from "react";
 import { isoToJstDatetimeLocal, jstDatetimeLocalToIso } from "@/lib/datetime-local";
 import { formatDurationHm, formatJstDateHm } from "@/lib/format";
-import type { AdminSessionDto, PublicSessionDto } from "@/lib/types";
+import type { AdminSessionDto, CategoryRow, PublicSessionDto } from "@/lib/types";
 
 interface SessionControlsProps {
   /** The session currently being measured (taken from the dashboard, not a paged list). */
   activeSession: PublicSessionDto | null;
   reviewSessions: AdminSessionDto[];
+  /** Subjects to pick from when pretending to press the shortcut (demo only). */
+  categories: CategoryRow[];
   onRefresh: () => Promise<void>;
   onUnauthorized: () => Promise<void> | void;
 }
 
 /**
  * Stop / fix the running session and resolve "needs review" sessions.
- * Lives on the Overview tab under the timer. In production sessions are started only
- * from the iOS shortcut; the demo build adds a button that pretends the shortcut was pressed.
+ * Lives on the Overview tab under the timer. In production sessions are started and
+ * stopped from the iOS shortcut; the demo build adds a button that pretends the shortcut
+ * was pressed (with the subject picked, like the shortcut's list).
  */
 export function SessionControls({
   activeSession,
   reviewSessions,
+  categories,
   onRefresh,
   onUnauthorized,
 }: SessionControlsProps) {
   const [customEndLocal, setCustomEndLocal] = useState("");
+  // "" = same subject as last time, which is what the shortcut does without a choice
+  const [demoCategoryId, setDemoCategoryId] = useState("");
+  const selectableCategories = categories.filter((c) => !c.is_archived);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "error"; text: string } | null>(null);
 
@@ -64,16 +71,20 @@ export function SessionControls({
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await fetch("/api/study/toggle", {
+      const query =
+        !activeSession && demoCategoryId
+          ? `?category_id=${encodeURIComponent(demoCategoryId)}`
+          : "";
+      const res = await fetch(`/api/study/toggle${query}`, {
         method: "POST",
         credentials: "same-origin",
       });
       const json = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) {
-        setFeedback({ type: "error", text: json.error ?? "開始に失敗しました。" });
+        setFeedback({ type: "error", text: json.error ?? "ショートカットの処理に失敗しました。" });
         return;
       }
-      setFeedback({ type: "ok", text: json.message ?? "開始しました。" });
+      setFeedback({ type: "ok", text: json.message ?? "完了しました。" });
       await onRefresh();
     } catch {
       setFeedback({ type: "error", text: "通信エラーが発生しました。" });
@@ -147,23 +158,45 @@ export function SessionControls({
 
   return (
     <div className="space-y-6">
-      {!activeSession && (
-        <section className="rounded-2xl border border-blue-500/30 bg-blue-500/5 p-4 sm:p-6">
-          <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">計測を始めてみる</h2>
-          <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
-            本番では iPhone のショートカットから開始します。デモではこのボタンで代わりに開始でき、場所・天気・時限も自動で付きます。
-          </p>
+      <section className="rounded-2xl border border-blue-500/30 bg-blue-500/5 p-4 sm:p-6">
+        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+          {activeSession ? "計測を終えてみる" : "計測を始めてみる"}
+        </h2>
+        <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
+          {activeSession
+            ? "本番では開始と同じく、iPhone のショートカットをもう一度押して終了します。"
+            : "本番では iPhone のショートカットで科目を選んで開始します。デモではここで代わりに開始でき、場所・天気・時限も自動で付きます。"}
+        </p>
+        <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          {!activeSession && (
+            <select
+              value={demoCategoryId}
+              onChange={(e) => setDemoCategoryId(e.target.value)}
+              disabled={busy}
+              aria-label="科目"
+              className="h-11 w-full rounded-lg border border-zinc-200 bg-white px-3 text-base text-zinc-900 sm:w-auto sm:text-sm dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+            >
+              <option value="">前回と同じ科目</option>
+              {selectableCategories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleDemoShortcut()}
-            className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50 sm:w-auto"
+            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:opacity-50 sm:w-auto"
           >
             <Smartphone className="h-4 w-4" />
-            iPhoneのショートカットを押したことにする
+            {activeSession
+              ? "iPhoneのショートカットを押して終了"
+              : "iPhoneのショートカットを押して開始"}
           </button>
-        </section>
-      )}
+        </div>
+      </section>
 
       {feedback && (
         <div

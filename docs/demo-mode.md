@@ -8,7 +8,7 @@ A4 LT（2026-12-07）で QR を配り、聞いている人に自分のスマホ�
 
 - QR を読むだけで、ログインなしで画面（`/`）が開く
 - 全タブ（Overview / Analytics / History / Categories / Spots / Settings）を触れる。追加・編集・削除・設定変更もできる
-- 計測の開始も試せる。「ショートカットを押したことにする」ボタンを用意する
+- 計測の開始と終了も試せる。本番と同じく、科目を選んでショートカットを押すと開始、もう一度押すと終了する。そのための「ショートカットを押したことにする」ボタンを用意する
 
 **守ること**
 
@@ -72,7 +72,7 @@ A4 LT（2026-12-07）で QR を配り、聞いている人に自分のスマホ�
 | :--- | :--- |
 | `src/components/AuthGate.tsx` | ログイン画面を出さない。描画の前に `installDemoFetch()` を呼び、終わってから子要素を描画する。`useAuth().logout` は「デモをリセット」（ストアを初期化して再取得）にする。`AuthGate` / `useAuth` という名前は変えないので、使う側は変更不要 |
 | `src/components/AppShell.tsx` | ヘッダーの下にデモ用の帯を出す：「デモ版：編集はこのブラウザの中だけに反映されます。再読み込みで元に戻ります」＋「リセット」ボタン。ログアウトのアイコンはリセットのアイコンに変える |
-| `src/components/SessionControls.tsx` | 計測中でないときに「iPhoneのショートカットを押したことにする」ボタンを出す（`POST /api/study/toggle` を呼ぶ）。本番では開始は NFC だけなので、これはデモ専用 |
+| `src/components/SessionControls.tsx` | 「iPhoneのショートカットを押して開始／終了」ボタンを常に出す（`POST /api/study/toggle` を呼ぶ）。計測中でないときは科目を選べる（初期値は「前回と同じ科目」）。本番では開始も終了もショートカットからなので、これはデモ専用 |
 | `src/middleware.ts`（新規） | `/api/*` へのリクエストに 404 を返す。デモ用デプロイのサーバー側 API を完全に閉じる |
 
 Realtime の購読は変更不要。`getSupabaseBrowserClient()` は環境変数がないと `null` を返し、`AppShell` はそのとき購読しない作りになっている。
@@ -96,7 +96,7 @@ Realtime の購読は変更不要。`getSupabaseBrowserClient()` は環境変数
 | `GET`・`PATCH /api/admin/settings` | 設定の取得・更新 | `validateUnivPeriods` |
 | `POST /api/admin/settings/reapply-periods` | 過去のセッションの時限を付け直す | `getUnivPeriod` |
 | `POST /api/study/stop` | 計測中のセッションを終了 | — |
-| `POST /api/study/toggle` | デモ専用ボタンから呼ぶ。計測中なら終了、なければ開始。開始時は科目を直近のものにし、場所・天気・気圧・時限をダミーで付ける | `getUnivPeriod` |
+| `POST /api/study/toggle` | デモ専用ボタンから呼ぶ。計測中なら終了、なければ開始。開始時は `category_id` で指定された科目（なければ前回の科目）にし、場所・天気・気圧・時限をダミーで付ける | `getUnivPeriod` |
 
 **実装の方針**
 
@@ -149,7 +149,7 @@ Realtime の購読は変更不要。`getSupabaseBrowserClient()` は環境変数
 **手動チェック（スマホ実機）**
 
 1. QR を読む → ログインなしで Overview が開き、デモ用の帯が出る
-2. 「ショートカットを押したことにする」→ タイマーが動き、ヘッダーの丸が緑になる → もう一度押すか「終了」で止まる
+2. 科目を選んで「ショートカットを押して開始」→ タイマーが動き、ヘッダーの丸が緑になる → 「ショートカットを押して終了」で止まる
 3. History で 1 件編集・1 件削除 → Overview と Analytics の数字が変わる
 4. 要確認のセッションを解消できる。未登録スポットから場所を登録して、過去分の再判定が動く
 5. Settings で目標時間を変える → Overview の進み具合が変わる
