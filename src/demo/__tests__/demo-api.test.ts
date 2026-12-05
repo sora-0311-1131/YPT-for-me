@@ -100,10 +100,10 @@ describe("demo API", () => {
   it("starts with the picked subject and stops with a second press, like the shortcut", async () => {
     const started = await call<{ action: string; category_name: string }>(
       "POST",
-      "/api/study/toggle?category_id=cat-reading"
+      "/api/study/toggle?category_id=cat-cert"
     );
     expect(started.status).toBe(201);
-    expect(started.json.category_name).toBe("読書");
+    expect(started.json.category_name).toBe("資格");
 
     const stopped = await call<{ action: string; category_name: string }>(
       "POST",
@@ -111,7 +111,7 @@ describe("demo API", () => {
     );
     expect(stopped.status).toBe(200);
     expect(stopped.json.action).toBe("stopped");
-    expect(stopped.json.category_name).toBe("読書");
+    expect(stopped.json.category_name).toBe("資格");
 
     const unknown = await call("POST", "/api/study/toggle?category_id=cat-missing");
     expect(unknown.status).toBe(404);
@@ -145,7 +145,7 @@ describe("demo API", () => {
     const before = await call<PublicDashboardResponse>("GET", "/api/dashboard");
     const now = Date.now();
     const created = await call<{ session: AdminSessionDto }>("POST", "/api/admin/sessions", {
-      category_id: "cat-math",
+      category_id: "cat-assignment",
       spot_id: "spot-home",
       started_at: new Date(now - 40 * 60_000).toISOString(),
       ended_at: new Date(now - 10 * 60_000).toISOString(),

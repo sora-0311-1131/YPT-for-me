@@ -83,11 +83,11 @@ const CREATED_AT = "2026-09-01T00:00:00.000Z";
 
 function seedCategories(): CategoryRow[] {
   return [
-    { id: "cat-math", name: "数学", color: "#3B82F6", sort_order: 0, is_archived: false, created_at: CREATED_AT },
-    { id: "cat-english", name: "英語", color: "#EF4444", sort_order: 1, is_archived: false, created_at: CREATED_AT },
-    { id: "cat-programming", name: "プログラミング", color: "#10B981", sort_order: 2, is_archived: false, created_at: CREATED_AT },
-    { id: "cat-research", name: "研究", color: "#8B5CF6", sort_order: 3, is_archived: false, created_at: CREATED_AT },
-    { id: "cat-reading", name: "読書", color: "#F59E0B", sort_order: 4, is_archived: false, created_at: CREATED_AT },
+    { id: "cat-assignment", name: "課題", color: "#3B82F6", sort_order: 0, is_archived: false, created_at: CREATED_AT },
+    { id: "cat-dev", name: "開発", color: "#10B981", sort_order: 1, is_archived: false, created_at: CREATED_AT },
+    { id: "cat-cert", name: "資格", color: "#8B5CF6", sort_order: 2, is_archived: false, created_at: CREATED_AT },
+    { id: "cat-english", name: "英語", color: "#EF4444", sort_order: 3, is_archived: false, created_at: CREATED_AT },
+    { id: "cat-other", name: "その他", color: "#6B7280", sort_order: 4, is_archived: false, created_at: CREATED_AT },
   ];
 }
 
@@ -190,11 +190,11 @@ export function createSeed(now: Date): DemoState {
           : pickWeighted(rng, [["spot-home", 0.7], ["spot-cafe", 0.3]]);
       const spot = spotById.get(spotId) ?? null;
       const categoryId: string = pickWeighted(rng, [
-        ["cat-math", 0.25],
+        ["cat-assignment", isWeekday ? 0.3 : 0.15],
+        ["cat-dev", hour >= 20 ? 0.35 : 0.2],
+        ["cat-cert", 0.2],
         ["cat-english", 0.2],
-        ["cat-programming", 0.25],
-        ["cat-research", isWeekday ? 0.25 : 0.1],
-        ["cat-reading", hour >= 20 ? 0.25 : 0.05],
+        ["cat-other", 0.05],
       ]);
 
       drafts.push({
@@ -215,7 +215,7 @@ export function createSeed(now: Date): DemoState {
       drafts.push({
         start: jstDate(ymd, 20, 30),
         durationMin: 9 * 60 + 40,
-        categoryId: "cat-research",
+        categoryId: "cat-dev",
         spot: lab,
         wifiSsid: lab?.wifi_ssid ?? null,
         latitude: lab?.latitude ?? null,
