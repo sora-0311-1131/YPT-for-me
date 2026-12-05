@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PublicAnalyticsResponse } from "@/lib/analytics-service";
 import type { PublicDashboardResponse } from "@/lib/dashboard-service";
+import { findMatchingSpot, parseSpotWifiSsids } from "@/lib/geo";
 import { getLogicalDateJst } from "@/lib/time";
 import type { AdminSessionDto, AppSettingsRow, CategoryRow, SpotRow } from "@/lib/types";
 import { handleDemoRequest } from "../router";
@@ -115,6 +116,23 @@ describe("demo API", () => {
 
     const unknown = await call("POST", "/api/study/toggle?category_id=cat-missing");
     expect(unknown.status).toBe(404);
+  });
+
+  it("fills a random spot, its Wi-Fi, a point inside it and weather on every start", async () => {
+    for (let i = 0; i < 20; i += 1) {
+      await call("POST", "/api/study/toggle");
+      const state = getDemoState();
+      const active = state.sessions.find((s) => s.ended_at === null)!;
+      const spot = state.spots.find((s) => s.id === active.spot_id)!;
+      expect(spot).toBeDefined();
+      expect(active.location_label).toBe(spot.name);
+      expect(parseSpotWifiSsids(spot.wifi_ssid)).toContain(active.wifi_ssid);
+      expect(findMatchingSpot(active.latitude, active.longitude, state.spots)?.spot.id).toBe(spot.id);
+      expect(active.weather_code).not.toBeNull();
+      expect(active.pressure_hpa).toBeGreaterThan(990);
+      expect(active.pressure_hpa).toBeLessThan(1035);
+      await call("POST", "/api/study/toggle");
+    }
   });
 
   it("lists, filters and pages sessions", async () => {

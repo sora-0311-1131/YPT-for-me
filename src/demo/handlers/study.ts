@@ -1,12 +1,9 @@
 import { parseOccurredAt, parseOptionalString } from "@/lib/study-service";
-import {
-  getDayType,
-  getJstParts,
-  getLogicalDateJst,
-  getUnivPeriod,
-} from "@/lib/time";
+import { parseSpotWifiSsids } from "@/lib/geo";
+import { getDayType, getLogicalDateJst, getUnivPeriod } from "@/lib/time";
 import type { StudySessionRow } from "@/lib/types";
 import { error, json } from "../respond";
+import { weatherForDay } from "../seed";
 import { categoryLookup, findActiveSession, getDemoState, newDemoId, type DemoState } from "../store";
 
 function todayTotalMinutes(state: DemoState, now: Date): number {
@@ -69,18 +66,39 @@ export async function stopStudy(request: Request): Promise<Response> {
   return json(result.data);
 }
 
-/** Picks where the pretend shortcut press happens, like the seed does for that time of day. */
-function pickSpotForNow(state: DemoState, now: Date) {
-  const isWeekday = getDayType(now, state.settings.day_boundary_hour) === "weekday";
-  const { hour } = getJstParts(now);
-  const preferredId = isWeekday && hour >= 8 && hour < 18 ? "spot-library" : "spot-home";
-  return state.spots.find((s) => s.id === preferredId) ?? state.spots[0] ?? null;
+function pickRandom<T>(items: T[]): T | null {
+  return items.length > 0 ? items[Math.floor(Math.random() * items.length)] : null;
+}
+
+/**
+ * Everything the real shortcut would capture, randomised on every press so visitors see
+ * the auto-filled data change: a random registered spot, one of its Wi-Fi names, a point
+ * inside its radius, and random weather. Only the time-based fields stay real.
+ */
+function randomCapture(state: DemoState) {
+  const spot = pickRandom(state.spots);
+  if (!spot) {
+    return { spot: null, wifiSsid: null, latitude: null, longitude: null };
+  }
+  // Up to ~70% of the radius away from the centre, so the spot match still holds
+  const distanceM = Math.random() * spot.radius_m * 0.7;
+  const angle = Math.random() * 2 * Math.PI;
+  const latitude = spot.latitude + (distanceM * Math.cos(angle)) / 111_320;
+  const longitude =
+    spot.longitude +
+    (distanceM * Math.sin(angle)) / (111_320 * Math.cos((spot.latitude * Math.PI) / 180));
+  return {
+    spot,
+    wifiSsid: pickRandom(parseSpotWifiSsids(spot.wifi_ssid)),
+    latitude: Math.round(latitude * 1e6) / 1e6,
+    longitude: Math.round(longitude * 1e6) / 1e6,
+  };
 }
 
 /**
  * POST /api/study/toggle — the demo-only "pretend the shortcut was pressed" button.
  * Running → stops it. Idle → starts one with the requested or last-used category,
- * filling in place / weather / period the way the real shortcut flow would.
+ * filling in place / Wi-Fi / weather at random and the period from the current time.
  */
 export function toggleStudy(request: Request): Response {
   const state = getDemoState();
@@ -112,10 +130,8 @@ export function toggleStudy(request: Request): Response {
     return error("No category available. Create a category in /admin first.", 409);
   }
 
-  const spot = pickSpotForNow(state, now);
-  const latestWeather = [...state.sessions]
-    .filter((s) => s.pressure_hpa !== null)
-    .sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  const { spot, wifiSsid, latitude, longitude } = randomCapture(state);
+  const weather = weatherForDay(Math.random, Math.random() * 100);
   const startedIso = now.toISOString();
   const row: StudySessionRow = {
     id: newDemoId("s"),
@@ -124,14 +140,10 @@ export function toggleStudy(request: Request): Response {
     location_label: spot?.name ?? "Other",
     memo: null,
     tag_id: null,
-    wifi_ssid: spot?.wifi_ssid ?? null,
-    latitude: spot?.latitude ?? null,
-    longitude: spot?.longitude ?? null,
-    weather_code: latestWeather?.weather_code ?? 1,
-    temperature_c: latestWeather?.temperature_c ?? 12,
-    pressure_hpa: latestWeather?.pressure_hpa ?? 1012,
-    pressure_diff_3h: latestWeather?.pressure_diff_3h ?? 0,
-    pressure_diff_6h: latestWeather?.pressure_diff_6h ?? 0,
+    wifi_ssid: wifiSsid,
+    latitude,
+    longitude,
+    ...weather,
     day_type: getDayType(now, state.settings.day_boundary_hour),
     univ_period: getUnivPeriod(now, state.settings.univ_periods),
     needs_review: false,

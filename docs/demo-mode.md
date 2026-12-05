@@ -97,7 +97,7 @@ Realtime の購読は変更不要。`getSupabaseBrowserClient()` は環境変数
 | `GET`・`PATCH /api/admin/settings` | 設定の取得・更新 | `validateUnivPeriods` |
 | `POST /api/admin/settings/reapply-periods` | 過去のセッションの時限を付け直す | `getUnivPeriod` |
 | `POST /api/study/stop` | 計測中のセッションを終了 | — |
-| `POST /api/study/toggle` | デモ専用ボタンから呼ぶ。計測中なら終了、なければ開始。開始時は `category_id` で指定された科目（なければ前回の科目）にし、場所・天気・気圧・時限をダミーで付ける | `getUnivPeriod` |
+| `POST /api/study/toggle` | デモ専用ボタンから呼ぶ。計測中なら終了、なければ開始。開始時は `category_id` で指定された科目（なければ前回の科目）にする。場所（登録済みからランダム）・Wi-Fi（その場所のもの）・座標（その場所の範囲内）・天気・気温・気圧は押すたびにランダム。時限と平日/休日だけは今の時刻から計算する | `getUnivPeriod` |
 
 **実装の方針**
 

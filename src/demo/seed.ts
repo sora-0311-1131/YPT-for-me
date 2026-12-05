@@ -101,7 +101,7 @@ function seedSpots(): SpotRow[] {
 
 const MEMOS = ["過去問 第3回", "論文読み", "単語 300 個", "課題レポート", "実装の続き", "復習"];
 
-interface DayWeather {
+export interface DayWeather {
   weather_code: number;
   temperature_c: number;
   pressure_hpa: number;
@@ -109,7 +109,8 @@ interface DayWeather {
   pressure_diff_6h: number;
 }
 
-function weatherForDay(rng: () => number, dayIndex: number): DayWeather {
+/** Weather for one day; also used with Math.random for the demo start button. */
+export function weatherForDay(rng: () => number, dayIndex: number): DayWeather {
   // A slow wave plus noise spans roughly 998–1026 hPa, so every pressure band gets data
   const pressure = Math.round((1012 + 9 * Math.sin(dayIndex / 4.5) + (rng() - 0.5) * 8) * 10) / 10;
   const diff6h = Math.round(((rng() - 0.55) * 8) * 10) / 10;
