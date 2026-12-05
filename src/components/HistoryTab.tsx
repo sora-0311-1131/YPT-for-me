@@ -642,11 +642,6 @@ export function HistoryTab({
                               要確認
                             </span>
                           )}
-                          {s.tag_id && (
-                            <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                              {s.tag_id}
-                            </span>
-                          )}
                           {s.wifi_ssid && (
                             <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300">
                               Wi-Fi: {s.wifi_ssid}

@@ -252,7 +252,7 @@ export function createSeed(now: Date): DemoState {
         spot_id: draft.spot?.id ?? null,
         location_label: draft.spot?.name ?? "Other",
         memo: rng() < 0.15 ? MEMOS[Math.floor(rng() * MEMOS.length)] : null,
-        tag_id: "nfc_pc",
+        tag_id: null,
         wifi_ssid: draft.wifiSsid,
         latitude: draft.latitude,
         longitude: draft.longitude,

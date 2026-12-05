@@ -93,7 +93,7 @@ export async function createSession(request: Request): Promise<Response> {
     spot_id: spotId,
     location_label: locationLabel,
     memo: parseOptionalString(body.memo) ?? null,
-    tag_id: "web_manual",
+    tag_id: null,
     wifi_ssid: null,
     latitude: null,
     longitude: null,

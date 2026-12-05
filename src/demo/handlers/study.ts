@@ -123,7 +123,7 @@ export function toggleStudy(request: Request): Response {
     spot_id: spot?.id ?? null,
     location_label: spot?.name ?? "Other",
     memo: null,
-    tag_id: "demo_button",
+    tag_id: null,
     wifi_ssid: spot?.wifi_ssid ?? null,
     latitude: spot?.latitude ?? null,
     longitude: spot?.longitude ?? null,
