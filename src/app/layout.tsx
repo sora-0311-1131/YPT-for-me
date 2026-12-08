@@ -1,13 +1,31 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
+const TITLE = "Study for me（デモ）";
+const DESCRIPTION =
+  "iPhone のショートカットを押すだけで、場所・天気・時限付きで勉強時間を記録する個人用トラッカーのデモ版。中身はダミーデータで、自由に触れます。";
+
 export const metadata: Metadata = {
-  title: "YPT for me",
-  description: "NFC物理トリガー × iOSショートカット × Supabase 個人用学習・作業トラッカー",
+  metadataBase: new URL("https://study-for-me-demo.vercel.app"),
+  title: TITLE,
+  description: DESCRIPTION,
+  openGraph: {
+    title: TITLE,
+    description: DESCRIPTION,
+    url: "/",
+    siteName: "Study for me",
+    locale: "ja_JP",
+    type: "website",
+  },
+  twitter: {
+    card: "summary",
+    title: TITLE,
+    description: DESCRIPTION,
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "YPT for me",
+    title: "Study for me",
   },
 };
 

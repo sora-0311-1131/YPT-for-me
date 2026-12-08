@@ -198,7 +198,7 @@ export function AppShell() {
                 data?.active_session ? "animate-pulse bg-emerald-500" : "bg-zinc-400 dark:bg-zinc-600"
               }`}
             />
-            <span className="truncate text-base font-bold tracking-tight">YPT for me</span>
+            <span className="truncate text-base font-bold tracking-tight">Study for me</span>
           </div>
 
           <nav
