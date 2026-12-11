@@ -7,7 +7,7 @@ NFCタグ（PC貼付シール / ICOCA）× iOSショートカット × Next.js +
 ## 技術スタック
 
 - **Frontend / API**: Next.js (App Router / TypeScript) + Tailwind CSS
-- **Database / Realtime**: Supabase（専用新規プロジェクト / PostgreSQL / Realtime）
+- **Database / Realtime**: LifeOS の Supabase プロジェクト（PostgreSQL / Realtime）。DB のみ LifeOS と共有し、サーバーからは権限を絞った DB ロール `ypt_app` で直接つなぐ（postgres.js）。テーブル定義・権限・マイグレーションは LifeOS リポジトリで管理する（LifeOS `docs/study/design.md` §8）
 - **External API**: Open-Meteo（緯度・経度から天気・気温・気圧をサーバー側で無料補完）
 - **Hosting**: Vercel
 - **Client Trigger**: NFC (`NTAG215` / ICOCA) + iOS ショートカット（オフラインキュー同期対応）
@@ -36,9 +36,10 @@ NFCタグ（PC貼付シール / ICOCA）× iOSショートカット × Next.js +
 
 | 変数名 | 用途 |
 | :--- | :--- |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase プロジェクト URL |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase Anon Key（クライアント Realtime 購読用） |
-| `SUPABASE_SERVICE_ROLE_KEY` | Supabase Service Role Key（API Route からの DB 操作用・サーバー限定） |
+| `LIFEOS_DATABASE_URL` | LifeOS の DB への接続文字列（`ypt_app` ロール・Supavisor の transaction pooler、ポート 6543）。サーバー限定で、`NEXT_PUBLIC_` を付けない |
+| `LIFEOS_USER_ID` | LifeOS のユーザー ID（UUID）。記録はすべてこのユーザーのものとして読み書きする |
+| `NEXT_PUBLIC_SUPABASE_URL` | LifeOS の Supabase プロジェクト URL（画面の Realtime 購読用） |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | LifeOS の Supabase Anon Key（画面の Realtime 購読用。読めるのは `study_realtime_signals` だけ） |
 | `API_SECRET` | iOS ショートカット、および画面（`/`）のログイン用シークレット |
 
 ## 開発・テスト手順
@@ -46,7 +47,8 @@ NFCタグ（PC貼付シール / ICOCA）× iOSショートカット × Next.js +
 ### 1. セットアップ
 ```bash
 cp .env.example .env.local
-# .env.local に Supabase キーと API_SECRET を設定
+# .env.local に LifeOS の DB 接続情報・Supabase キー・API_SECRET を設定
+# 接続確認（読み取りのみ）: npm run db:check
 npm install
 ```
 
