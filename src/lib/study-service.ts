@@ -1,5 +1,5 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { isUuid, pgErrorCode, trySavepoint, type Tx } from "./db/client";
+import { CATEGORY_COLUMNS, SETTINGS_COLUMNS } from "./db/columns";
 import { findMatchingSpot, isValidCoordinate } from "./geo";
 import {
   getDayType,
@@ -93,8 +93,6 @@ export function parseCoordinates(
   return { ok: true, latitude: latNum, longitude: lngNum };
 }
 
-const SETTINGS_COLUMNS = `day_boundary_hour, streak_min_minutes, daily_goal_weekday_min,
-  daily_goal_weekend_min, long_session_warn_min, univ_periods, updated_at`;
 
 /**
  * Study settings of the LifeOS user (`study_settings`, one row per user).
@@ -107,27 +105,6 @@ export async function getAppSettings(tx: Tx): Promise<AppSettingsRow> {
   }
   return { id: DEFAULT_APP_SETTINGS.id, ...(row as unknown as Omit<AppSettingsRow, "id">) };
 }
-
-/**
- * @deprecated Old ypt-for-me database (supabase-js). Only for the dashboard /
- * analytics / admin code that has not moved to the LifeOS database yet
- * (LifeOS Study Step 18c / 18d). Remove once those are migrated.
- */
-export async function getAppSettingsFromSupabase(supabase: SupabaseClient): Promise<AppSettingsRow> {
-  const { data, error } = await supabase
-    .from("app_settings")
-    .select("*")
-    .eq("id", 1)
-    .maybeSingle();
-
-  if (error || !data) {
-    return DEFAULT_APP_SETTINGS;
-  }
-
-  return data as AppSettingsRow;
-}
-
-const CATEGORY_COLUMNS = "id, name, color, sort_order, is_archived, created_at";
 
 export async function resolveCategory(
   tx: Tx,

@@ -1,17 +1,20 @@
 import { NextResponse } from "next/server";
 import { parseJsonObject, validateUnivPeriods } from "@/lib/admin-validation";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
-import { getAppSettingsFromSupabase } from "@/lib/study-service";
-import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { SETTINGS_COLUMNS } from "@/lib/db/columns";
+import { withDb } from "@/lib/db/http";
+import { DEFAULT_APP_SETTINGS, getAppSettings } from "@/lib/study-service";
+import type { AppSettingsRow } from "@/lib/types";
 
 export async function GET(request: Request): Promise<NextResponse> {
   if (!isAuthorizedRequest(request)) {
     return unauthorizedResponse();
   }
 
-  const supabase = getSupabaseAdmin();
-  const settings = await getAppSettingsFromSupabase(supabase);
-  return NextResponse.json({ settings }, { status: 200 });
+  return withDb(async (tx) => {
+    const settings = await getAppSettings(tx);
+    return NextResponse.json({ settings }, { status: 200 });
+  });
 }
 
 export async function PATCH(request: Request): Promise<NextResponse> {
@@ -113,17 +116,35 @@ export async function PATCH(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "No updatable fields provided." }, { status: 400 });
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("app_settings")
-    .update(updates)
-    .eq("id", 1)
-    .select("*")
-    .single();
-
-  if (error || !data) {
-    return NextResponse.json({ error: "Failed to update settings." }, { status: 500 });
-  }
-
-  return NextResponse.json({ settings: data }, { status: 200 });
+  return withDb(async (tx) => {
+    // The user may not have a settings row yet: merge onto the current values
+    // (or the defaults) and upsert the whole row.
+    const next = { ...(await getAppSettings(tx)), ...updates } as AppSettingsRow;
+    const [row] = await tx`
+      insert into study_settings (
+        user_id, day_boundary_hour, streak_min_minutes, daily_goal_weekday_min,
+        daily_goal_weekend_min, long_session_warn_min, univ_periods
+      ) values (
+        current_setting('app.user_id', true)::uuid,
+        ${next.day_boundary_hour},
+        ${next.streak_min_minutes},
+        ${next.daily_goal_weekday_min},
+        ${next.daily_goal_weekend_min},
+        ${next.long_session_warn_min},
+        ${tx.json(next.univ_periods as unknown as Parameters<typeof tx.json>[0])}
+      )
+      on conflict (user_id) do update set
+        day_boundary_hour = excluded.day_boundary_hour,
+        streak_min_minutes = excluded.streak_min_minutes,
+        daily_goal_weekday_min = excluded.daily_goal_weekday_min,
+        daily_goal_weekend_min = excluded.daily_goal_weekend_min,
+        long_session_warn_min = excluded.long_session_warn_min,
+        univ_periods = excluded.univ_periods
+      returning ${tx.unsafe(SETTINGS_COLUMNS)}
+    `;
+    return NextResponse.json(
+      { settings: { id: DEFAULT_APP_SETTINGS.id, ...row } },
+      { status: 200 }
+    );
+  });
 }

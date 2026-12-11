@@ -9,6 +9,7 @@ import type postgres from "postgres";
  * - Nested queries/fragments (`sql\`... ${sql\`and x = ${v}\`}\``) are inlined
  *   and renumbered, as postgres.js does.
  * - `begin` / `savepoint` just call the callback with the same fake (no rollback).
+ * - `sql.json(v)` becomes the placeholder value `{ json: v }`.
  * - Helper calls (`sql(obj, "col")`, `sql([1, 2])`) become one placeholder whose
  *   value is `{ helper: [args...] }`, so tests can inspect what was passed.
  */
@@ -103,6 +104,8 @@ export function createFakeDb(handler: FakeHandler = () => []): FakeDb {
     begin: async (fn: (tx: postgres.TransactionSql) => Promise<unknown>) => fn(sql),
     // No real rollback: errors simply propagate, which is what callers observe.
     savepoint: async (fn: (tx: postgres.TransactionSql) => Promise<unknown>) => fn(sql),
+    // Marks a jsonb parameter so tests can tell it apart from a Postgres array.
+    json: (value: unknown) => ({ json: value }),
     unsafe: (text: string, values: unknown[] = []) =>
       new FakePendingQuery({ text: text.replace(/\$\d+/g, "\u0000"), values }, run),
   });

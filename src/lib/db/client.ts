@@ -123,3 +123,15 @@ export async function withUserTransaction<T>(
 export function resetSqlForTests(): void {
   cachedSql = null;
 }
+
+/**
+ * Splits ids for `where id in ${sql(ids)}` so one statement never carries too
+ * many bind parameters. (A plain JS array is not a valid postgres.js parameter.)
+ */
+export function chunk<T>(items: T[], size = 1000): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
