@@ -8,12 +8,14 @@
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "db:check": "node --env-file=.env.local scripts/check-lifeos-db.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.0",
     "lucide-react": "^0.483.0",
     "next": "^15.2.0",
+    "postgres": "^3.4.11",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
