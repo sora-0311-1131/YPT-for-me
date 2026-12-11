@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
 import { parseSyncEvents, syncStudyEvents } from "@/lib/study-sync";
-import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { withUserTransaction } from "@/lib/db/client";
+import { dbErrorResponse } from "@/lib/db/http";
 
 export async function POST(request: Request): Promise<NextResponse> {
   if (!isAuthorizedRequest(request)) {
@@ -24,7 +25,11 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: eventsResult.error }, { status: 400 });
   }
 
-  const supabase = getSupabaseAdmin();
-  const response = await syncStudyEvents(supabase, eventsResult.events);
+  let response: Awaited<ReturnType<typeof syncStudyEvents>>;
+  try {
+    response = await withUserTransaction((tx) => syncStudyEvents(tx, eventsResult.events));
+  } catch (error) {
+    return dbErrorResponse(error);
+  }
   return NextResponse.json(response, { status: 200 });
 }

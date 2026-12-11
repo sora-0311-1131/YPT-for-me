@@ -5,7 +5,8 @@ import {
   parseOptionalString,
   stopStudySession,
 } from "@/lib/study-service";
-import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { withUserTransaction } from "@/lib/db/client";
+import { dbErrorResponse } from "@/lib/db/http";
 
 export async function POST(request: Request): Promise<NextResponse> {
   if (!isAuthorizedRequest(request)) {
@@ -31,11 +32,17 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: occurredResult.error }, { status: 400 });
   }
 
-  const supabase = getSupabaseAdmin();
-  const result = await stopStudySession(supabase, {
-    client_event_id: parseOptionalString(body.client_event_id) ?? null,
-    occurred_at: occurredResult.date,
-  });
+  let result: Awaited<ReturnType<typeof stopStudySession>>;
+  try {
+    result = await withUserTransaction((tx) =>
+      stopStudySession(tx, {
+        client_event_id: parseOptionalString(body.client_event_id) ?? null,
+        occurred_at: occurredResult.date,
+      })
+    );
+  } catch (error) {
+    return dbErrorResponse(error);
+  }
 
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: result.status });

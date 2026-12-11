@@ -1,14 +1,9 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { createFakeDb } from "../db/fake-db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseSyncEvents, syncStudyEvents } from "../study-sync";
 
 const mockStartStudySession = vi.fn();
 const mockStopStudySession = vi.fn();
-const mockGetSupabaseAdmin = vi.fn(() => ({ fake: true }));
-
-vi.mock("@/lib/supabase/server", () => ({
-  getSupabaseAdmin: () => mockGetSupabaseAdmin(),
-}));
 
 vi.mock("@/lib/study-service", async () => {
   const actual = await vi.importActual<typeof import("@/lib/study-service")>("@/lib/study-service");
@@ -55,50 +50,20 @@ describe("syncStudyEvents", () => {
   });
 
   it("orders events chronologically, auto-closes conflicting active session with needs_review=true, and skips stale weather", async () => {
-    const updatedPayloads: Array<Record<string, unknown>> = [];
     const callOrder: string[] = [];
 
-    const fakeSupabase = {
-      from: (table: string) => {
-        if (table === "categories") {
-          return {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({
-                  data: { id: "cat-1", name: "英語", color: "#8B5CF6", sort_order: 4, is_archived: false },
-                  error: null,
-                }),
-              }),
-            }),
-          };
-        }
-        if (table !== "study_sessions") {
-          throw new Error(`Unexpected table ${table}`);
-        }
-        return {
-          select: () => ({
-            eq: () => ({
-              maybeSingle: async () => ({ data: null, error: null }),
-            }),
-            is: () => ({
-              // Active conflicting session exists before the new start
-              maybeSingle: async () => ({
-                data: { id: "prev-active", started_at: "2026-11-25T07:00:00.000Z", needs_review: false },
-                error: null,
-              }),
-            }),
-          }),
-          update: (payload: Record<string, unknown>) => {
-            updatedPayloads.push(payload);
-            return {
-              eq: () => ({
-                is: async () => ({ error: null }),
-              }),
-            };
-          },
-        };
-      },
-    } as unknown as SupabaseClient;
+    const { sql: fakeDb, queries } = createFakeDb((q) => {
+      if (q.text.includes("from study_categories where name = $1")) {
+        return [{ id: "cat-1", name: "英語", color: "#8B5CF6", sort_order: 4, is_archived: false }];
+      }
+      if (q.text.includes("where start_event_id = $1")) return [];
+      // Active conflicting session exists before the new start
+      if (q.text.includes("where ended_at is null limit 1")) {
+        return [{ id: "prev-active", started_at: "2026-11-25T07:00:00.000Z" }];
+      }
+      if (q.text.startsWith("update study_sessions")) return [];
+      throw new Error(`Unexpected query: ${q.text}`);
+    });
 
     mockStartStudySession.mockImplementationOnce(async (_sb, input) => {
       callOrder.push(`start:${input.client_event_id}:skipWeather=${String(input.skip_weather)}`);
@@ -150,18 +115,16 @@ describe("syncStudyEvents", () => {
 
     // Reference "now" is 2 hours later -> weather should be skipped for stale event
     const result = await syncStudyEvents(
-      fakeSupabase,
+      fakeDb,
       parsed.events,
       new Date("2026-11-25T10:00:00.000Z")
     );
 
     expect(callOrder).toEqual(["start:evt-1:skipWeather=true", "stop:evt-2"]);
-    expect(updatedPayloads).toHaveLength(1);
-    expect(updatedPayloads[0]).toMatchObject({
-      ended_at: "2026-11-25T08:00:00.000Z",
-      duration_sec: 3600,
-      needs_review: true,
-    });
+    const updates = queries.filter((q) => q.text.startsWith("update study_sessions"));
+    expect(updates).toHaveLength(1);
+    expect(updates[0].text).toContain("needs_review = true");
+    expect(updates[0].values).toEqual(["2026-11-25T08:00:00.000Z", 3600, "prev-active"]);
     expect(result.processed_event_ids).toEqual(["evt-1", "evt-2"]);
     expect(result.results[0]).toMatchObject({
       client_event_id: "evt-1",
@@ -176,15 +139,9 @@ describe("syncStudyEvents", () => {
   });
 
   it("marks already-applied start events as already_exists without closing active session", async () => {
-    const fakeSupabase = {
-      from: () => ({
-        select: () => ({
-          eq: () => ({
-            maybeSingle: async () => ({ data: { id: "existing-sess" }, error: null }),
-          }),
-        }),
-      }),
-    } as unknown as SupabaseClient;
+    const { sql: fakeDb } = createFakeDb((q) =>
+      q.text.includes("where start_event_id = $1") ? [{ id: "existing-sess" }] : []
+    );
 
     const parsed = parseSyncEvents([
       {
@@ -196,7 +153,7 @@ describe("syncStudyEvents", () => {
     ]);
     if (!parsed.ok) throw new Error(parsed.error);
 
-    const result = await syncStudyEvents(fakeSupabase, parsed.events);
+    const result = await syncStudyEvents(fakeDb, parsed.events);
     expect(result.processed_event_ids).toEqual(["evt-dup"]);
     expect(result.results[0]).toMatchObject({
       outcome: "already_exists",
@@ -206,34 +163,12 @@ describe("syncStudyEvents", () => {
   });
 
   it("does not close active session when start event references a nonexistent category", async () => {
-    const updateSpy = vi.fn();
-    const fakeSupabase = {
-      from: (table: string) => {
-        if (table === "categories") {
-          return {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({ data: null, error: null }),
-              }),
-            }),
-          };
-        }
-        return {
-          select: () => ({
-            eq: () => ({
-              maybeSingle: async () => ({ data: null, error: null }),
-            }),
-            is: () => ({
-              maybeSingle: async () => ({
-                data: { id: "active-keep", started_at: "2026-11-25T07:00:00.000Z", needs_review: false },
-                error: null,
-              }),
-            }),
-          }),
-          update: updateSpy,
-        };
-      },
-    } as unknown as SupabaseClient;
+    const { sql: fakeDb, queries } = createFakeDb((q) => {
+      if (q.text.includes("where ended_at is null")) {
+        return [{ id: "active-keep", started_at: "2026-11-25T07:00:00.000Z" }];
+      }
+      return [];
+    });
 
     const parsed = parseSyncEvents([
       {
@@ -245,14 +180,43 @@ describe("syncStudyEvents", () => {
     ]);
     if (!parsed.ok) throw new Error(parsed.error);
 
-    const result = await syncStudyEvents(fakeSupabase, parsed.events);
-    expect(updateSpy).not.toHaveBeenCalled();
+    const result = await syncStudyEvents(fakeDb, parsed.events);
+    expect(queries.some((q) => q.text.startsWith("update"))).toBe(false);
     expect(mockStartStudySession).not.toHaveBeenCalled();
     expect(result.processed_event_ids).toEqual([]);
     expect(result.results[0]).toMatchObject({
       client_event_id: "evt-bad-cat",
       outcome: "error",
     });
+  });
+
+  it("reports a start failure after auto-close as an error (the event's savepoint rolls it back)", async () => {
+    const { sql: fakeDb } = createFakeDb((q) => {
+      if (q.text.includes("from study_categories where name = $1")) return [{ id: "cat-1", name: "英語" }];
+      if (q.text.includes("where ended_at is null limit 1")) {
+        return [{ id: "prev-active", started_at: "2026-11-25T07:00:00.000Z" }];
+      }
+      return [];
+    });
+    mockStartStudySession.mockResolvedValueOnce({ ok: false, status: 409, error: "A study session is already active." });
+
+    const parsed = parseSyncEvents([
+      { client_event_id: "evt-fail", type: "start", category_name: "英語", occurred_at: "2026-11-25T08:00:00.000Z" },
+      { client_event_id: "evt-stop", type: "stop", occurred_at: "2026-11-25T09:00:00.000Z" },
+    ]);
+    if (!parsed.ok) throw new Error(parsed.error);
+    mockStopStudySession.mockResolvedValueOnce({ ok: false, status: 404, error: "No active study session found." });
+
+    const result = await syncStudyEvents(fakeDb, parsed.events);
+    expect(result.results[0]).toEqual({
+      client_event_id: "evt-fail",
+      type: "start",
+      outcome: "error",
+      error: "A study session is already active.",
+    });
+    // The batch continues after a failed event
+    expect(result.results[1]).toMatchObject({ client_event_id: "evt-stop", outcome: "skipped_no_active" });
+    expect(result.processed_event_ids).toEqual(["evt-stop"]);
   });
 
   it("POST /api/study/sync enforces auth and validates payload", async () => {

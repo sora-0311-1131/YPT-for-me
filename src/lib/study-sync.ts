@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Tx } from "./db/client";
 import {
   parseCoordinates,
   parseOccurredAt,
@@ -122,6 +122,83 @@ export function parseSyncEvents(
   return { ok: true, events: parsed };
 }
 
+/** Thrown inside an event's savepoint to roll back that event and report an error. */
+class EventFailed extends Error {}
+
+type StartOutcome = Pick<SyncEventResult, "outcome" | "session_id" | "closed_conflict_session_id">;
+
+async function applyStartEvent(tx: Tx, event: SyncStartEvent, now: Date): Promise<StartOutcome> {
+  // Pre-check idempotency before touching any active session
+  const [existingStart] = await tx`
+    select id from study_sessions where start_event_id = ${event.client_event_id} limit 1
+  `;
+  if (existingStart) {
+    return { outcome: "already_exists", session_id: existingStart.id };
+  }
+
+  // Validate that the target category actually exists BEFORE touching any active session
+  const category = await resolveCategory(tx, {
+    category_id: event.category_id,
+    category_name: event.category_name,
+  });
+  if (!category) {
+    throw new EventFailed("Valid category_id or category_name is required.");
+  }
+
+  // Auto-close an already-active session with needs_review = true
+  let closedConflictSessionId: string | undefined;
+  const [activeRow] = await tx`
+    select id, started_at from study_sessions where ended_at is null limit 1
+  `;
+  if (activeRow) {
+    const prev = activeRow as Pick<StudySessionRow, "id" | "started_at">;
+    const prevStartMs = new Date(prev.started_at).getTime();
+    const closeMs = Math.max(prevStartMs, event.occurred_at.getTime());
+    const durationSec = Math.round((closeMs - prevStartMs) / 1000);
+
+    await tx`
+      update study_sessions
+      set ended_at = ${new Date(closeMs).toISOString()},
+          duration_sec = ${durationSec},
+          needs_review = true
+      where id = ${prev.id}
+        and ended_at is null
+    `;
+    closedConflictSessionId = prev.id;
+  }
+
+  const ageMs = now.getTime() - event.occurred_at.getTime();
+  const skipWeather = ageMs > WEATHER_FRESHNESS_MS || ageMs < -WEATHER_FRESHNESS_MS;
+
+  const startResult = await startStudySession(tx, {
+    client_event_id: event.client_event_id,
+    category_id: category.id,
+    category_name: category.name,
+    memo: event.memo,
+    tag_id: event.tag_id,
+    wifi_ssid: event.wifi_ssid,
+    latitude: event.latitude,
+    longitude: event.longitude,
+    occurred_at: event.occurred_at,
+    skip_weather: skipWeather,
+  });
+
+  if (!startResult.ok) {
+    // Rolls back the auto-close too, so active tracking is preserved on start failure
+    throw new EventFailed(startResult.error);
+  }
+
+  return {
+    outcome: startResult.data.already_exists
+      ? "already_exists"
+      : closedConflictSessionId
+        ? "applied_with_conflict_close"
+        : "applied",
+    session_id: startResult.data.session_id,
+    ...(closedConflictSessionId ? { closed_conflict_session_id: closedConflictSessionId } : {}),
+  };
+}
+
 /**
  * Applies queued offline events in chronological order (`occurred_at` ascending;
  * on equal timestamps, `stop` runs before `start`).
@@ -129,9 +206,11 @@ export function parseSyncEvents(
  * - If a `start` arrives while another session is active, automatically closes the
  *   previous active session with `needs_review = true` so recording never stalls.
  * - Skips current-weather lookup for historical events older than 30 minutes.
+ * - Each event runs in its own savepoint: a failing event is rolled back on its
+ *   own (including any auto-close) and the rest of the batch continues.
  */
 export async function syncStudyEvents(
-  supabase: SupabaseClient,
+  tx: Tx,
   events: SyncEvent[],
   now: Date = new Date()
 ): Promise<SyncStudyResponse> {
@@ -147,156 +226,56 @@ export async function syncStudyEvents(
 
   for (const event of ordered) {
     if (event.type === "start") {
-      // Pre-check idempotency before touching any active session
-      const { data: existingStart } = await supabase
-        .from("study_sessions")
-        .select("id")
-        .eq("start_event_id", event.client_event_id)
-        .maybeSingle();
-
-      if (existingStart) {
+      try {
+        const applied = (await tx.savepoint((sp) => applyStartEvent(sp, event, now))) as StartOutcome;
         processed_event_ids.push(event.client_event_id);
-        results.push({
-          client_event_id: event.client_event_id,
-          type: "start",
-          outcome: "already_exists",
-          session_id: existingStart.id,
-        });
-        continue;
-      }
-
-      // Validate that the target category actually exists BEFORE touching any active session
-      const category = await resolveCategory(supabase, {
-        category_id: event.category_id,
-        category_name: event.category_name,
-      });
-      if (!category) {
+        results.push({ client_event_id: event.client_event_id, type: "start", ...applied });
+      } catch (error) {
         results.push({
           client_event_id: event.client_event_id,
           type: "start",
           outcome: "error",
-          error: "Valid category_id or category_name is required.",
+          error: error instanceof EventFailed ? error.message : "Failed to apply start event.",
         });
-        continue;
       }
+      continue;
+    }
 
-      // Check for an already-active session and auto-close with needs_review = true
-      let closedConflictSession: Pick<StudySessionRow, "id" | "needs_review"> | undefined;
-      const { data: activeRow } = await supabase
-        .from("study_sessions")
-        .select("id, started_at, needs_review")
-        .is("ended_at", null)
-        .maybeSingle();
-
-      if (activeRow) {
-        const prev = activeRow as Pick<StudySessionRow, "id" | "started_at" | "needs_review">;
-        const prevStartMs = new Date(prev.started_at).getTime();
-        const closeMs = Math.max(prevStartMs, event.occurred_at.getTime());
-        const durationSec = Math.round((closeMs - prevStartMs) / 1000);
-
-        const { error: closeError } = await supabase
-          .from("study_sessions")
-          .update({
-            ended_at: new Date(closeMs).toISOString(),
-            duration_sec: durationSec,
-            needs_review: true,
-          })
-          .eq("id", prev.id)
-          .is("ended_at", null);
-
-        if (closeError) {
-          results.push({
-            client_event_id: event.client_event_id,
-            type: "start",
-            outcome: "error",
-            error: "Failed to auto-close conflicting active session.",
-          });
-          continue;
-        }
-        closedConflictSession = { id: prev.id, needs_review: prev.needs_review };
-      }
-
-      const ageMs = now.getTime() - event.occurred_at.getTime();
-      const skipWeather = ageMs > WEATHER_FRESHNESS_MS || ageMs < -WEATHER_FRESHNESS_MS;
-
-      const startResult = await startStudySession(supabase, {
-        client_event_id: event.client_event_id,
-        category_id: category.id,
-        category_name: category.name,
-        memo: event.memo,
-        tag_id: event.tag_id,
-        wifi_ssid: event.wifi_ssid,
-        latitude: event.latitude,
-        longitude: event.longitude,
-        occurred_at: event.occurred_at,
-        skip_weather: skipWeather,
-      });
-
-      if (!startResult.ok) {
-        // Best-effort rollback of auto-closed session so active tracking is preserved on start failure
-        if (closedConflictSession) {
-          await supabase
-            .from("study_sessions")
-            .update({
-              ended_at: null,
-              duration_sec: null,
-              needs_review: closedConflictSession.needs_review,
-            })
-            .eq("id", closedConflictSession.id);
-        }
-        results.push({
+    let stopResult: Awaited<ReturnType<typeof stopStudySession>>;
+    try {
+      stopResult = (await tx.savepoint((sp) =>
+        stopStudySession(sp, {
           client_event_id: event.client_event_id,
-          type: "start",
-          outcome: "error",
-          error: startResult.error,
-        });
-        continue;
-      }
+          occurred_at: event.occurred_at,
+        })
+      )) as Awaited<ReturnType<typeof stopStudySession>>;
+    } catch {
+      stopResult = { ok: false, status: 500, error: "Failed to apply stop event." };
+    }
 
+    if (stopResult.ok) {
       processed_event_ids.push(event.client_event_id);
       results.push({
         client_event_id: event.client_event_id,
-        type: "start",
-        outcome: startResult.data.already_exists
-          ? "already_exists"
-          : closedConflictSession
-            ? "applied_with_conflict_close"
-            : "applied",
-        session_id: startResult.data.session_id,
-        ...(closedConflictSession
-          ? { closed_conflict_session_id: closedConflictSession.id }
-          : {}),
+        type: "stop",
+        outcome: stopResult.data.already_exists ? "already_exists" : "applied",
+        session_id: stopResult.data.session_id,
+      });
+    } else if (stopResult.status === 404) {
+      // No active session left (e.g. already stopped manually) -> mark processed so queue clears
+      processed_event_ids.push(event.client_event_id);
+      results.push({
+        client_event_id: event.client_event_id,
+        type: "stop",
+        outcome: "skipped_no_active",
       });
     } else {
-      const stopResult = await stopStudySession(supabase, {
+      results.push({
         client_event_id: event.client_event_id,
-        occurred_at: event.occurred_at,
+        type: "stop",
+        outcome: "error",
+        error: stopResult.error,
       });
-
-      if (stopResult.ok) {
-        processed_event_ids.push(event.client_event_id);
-        results.push({
-          client_event_id: event.client_event_id,
-          type: "stop",
-          outcome: stopResult.data.already_exists ? "already_exists" : "applied",
-          session_id: stopResult.data.session_id,
-        });
-      } else if (stopResult.status === 404) {
-        // No active session left (e.g. already stopped manually) -> mark processed so queue clears
-        processed_event_ids.push(event.client_event_id);
-        results.push({
-          client_event_id: event.client_event_id,
-          type: "stop",
-          outcome: "skipped_no_active",
-        });
-      } else {
-        results.push({
-          client_event_id: event.client_event_id,
-          type: "stop",
-          outcome: "error",
-          error: stopResult.error,
-        });
-      }
     }
   }
 
