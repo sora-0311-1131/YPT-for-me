@@ -3,7 +3,9 @@ import { isValidSpotGroup, parseJsonObject } from "@/lib/admin-validation";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
 import { parseSpotWifiSsids } from "@/lib/geo";
 import { parseCoordinates, parseOptionalString } from "@/lib/study-service";
-import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { isUuid, pgErrorCode, trySavepoint } from "@/lib/db/client";
+import { SPOT_COLUMNS } from "@/lib/db/columns";
+import { withDb } from "@/lib/db/http";
 import type { SpotRow, UnregisteredWifiSsidItem } from "@/lib/types";
 
 export async function GET(request: Request): Promise<NextResponse> {
@@ -11,22 +13,25 @@ export async function GET(request: Request): Promise<NextResponse> {
     return unauthorizedResponse();
   }
 
-  const supabase = getSupabaseAdmin();
-  const [{ data, error }, { data: wifiSessions }] = await Promise.all([
-    supabase.from("spots").select("*").order("created_at", { ascending: true }),
-    supabase
-      .from("study_sessions")
-      .select("wifi_ssid, location_label, started_at")
-      .not("wifi_ssid", "is", null)
-      .order("started_at", { ascending: false })
-      .limit(1000),
-  ]);
+  return withDb(async (tx) => {
+    const spots = (await tx`
+      select ${tx.unsafe(SPOT_COLUMNS)} from study_spots order by created_at asc
+    `) as unknown as SpotRow[];
+    const wifiSessions = await tx`
+      select wifi_ssid, location_label, started_at
+      from study_sessions
+      where wifi_ssid is not null
+      order by started_at desc
+      limit 1000
+    `;
+    return NextResponse.json(buildSpotsResponse(spots, wifiSessions), { status: 200 });
+  });
+}
 
-  if (error) {
-    return NextResponse.json({ error: "Failed to load spots." }, { status: 500 });
-  }
-
-  const spots = (data ?? []) as SpotRow[];
+function buildSpotsResponse(
+  spots: SpotRow[],
+  wifiSessions: ReadonlyArray<Record<string, unknown>>
+): { spots: SpotRow[]; unregistered_wifi_ssids: UnregisteredWifiSsidItem[] } {
   const registeredSsids = new Set<string>();
   for (const spot of spots) {
     for (const ssid of parseSpotWifiSsids(spot.wifi_ssid)) {
@@ -35,7 +40,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
 
   const unregisteredMap = new Map<string, UnregisteredWifiSsidItem>();
-  for (const row of wifiSessions ?? []) {
+  for (const row of wifiSessions) {
     const ssid = typeof row.wifi_ssid === "string" ? row.wifi_ssid.trim() : "";
     if (!ssid || registeredSsids.has(ssid)) continue;
     const existing = unregisteredMap.get(ssid);
@@ -55,7 +60,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     (a, b) => b.session_count - a.session_count
   );
 
-  return NextResponse.json({ spots, unregistered_wifi_ssids }, { status: 200 });
+  return { spots, unregistered_wifi_ssids };
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
@@ -100,28 +105,28 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   const wifiSsid = parseOptionalString(body.wifi_ssid) ?? null;
 
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("spots")
-    .insert({
-      name,
-      spot_group: spotGroup,
-      latitude: coords.latitude,
-      longitude: coords.longitude,
-      radius_m: radiusM,
-      wifi_ssid: wifiSsid,
-    })
-    .select("*")
-    .single();
-
-  if (error) {
-    if (error.code === "23505") {
-      return NextResponse.json({ error: "Spot name already exists." }, { status: 409 });
+  const latitude = coords.latitude;
+  const longitude = coords.longitude;
+  return withDb(async (tx) => {
+    const inserted = await trySavepoint(tx, async (sp) => {
+      const [row] = await sp`
+        insert into study_spots (user_id, name, spot_group, latitude, longitude, radius_m, wifi_ssid)
+        values (
+          current_setting('app.user_id', true)::uuid,
+          ${name}, ${spotGroup as string}, ${latitude}, ${longitude}, ${radiusM}, ${wifiSsid}
+        )
+        returning ${sp.unsafe(SPOT_COLUMNS)}
+      `;
+      return row;
+    });
+    if (!inserted.ok) {
+      if (pgErrorCode(inserted.error) === "23505") {
+        return NextResponse.json({ error: "Spot name already exists." }, { status: 409 });
+      }
+      throw inserted.error;
     }
-    return NextResponse.json({ error: "Failed to create spot." }, { status: 500 });
-  }
-
-  return NextResponse.json({ spot: data }, { status: 201 });
+    return NextResponse.json({ spot: inserted.value }, { status: 201 });
+  });
 }
 
 export async function PATCH(request: Request): Promise<NextResponse> {
@@ -186,25 +191,31 @@ export async function PATCH(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "No updatable fields provided." }, { status: 400 });
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("spots")
-    .update(updates)
-    .eq("id", id)
-    .select("*")
-    .maybeSingle();
-
-  if (error) {
-    if (error.code === "23505") {
-      return NextResponse.json({ error: "Spot name already exists." }, { status: 409 });
-    }
-    return NextResponse.json({ error: "Failed to update spot." }, { status: 500 });
-  }
-  if (!data) {
+  if (!isUuid(id)) {
     return NextResponse.json({ error: "Spot not found." }, { status: 404 });
   }
 
-  return NextResponse.json({ spot: data }, { status: 200 });
+  return withDb(async (tx) => {
+    // Column names come from the fixed keys above, never from the request.
+    const updated = await trySavepoint(tx, async (sp) => {
+      const [row] = await sp`
+        update study_spots set ${sp(updates)}
+        where id = ${id}
+        returning ${sp.unsafe(SPOT_COLUMNS)}
+      `;
+      return row ?? null;
+    });
+    if (!updated.ok) {
+      if (pgErrorCode(updated.error) === "23505") {
+        return NextResponse.json({ error: "Spot name already exists." }, { status: 409 });
+      }
+      throw updated.error;
+    }
+    if (!updated.value) {
+      return NextResponse.json({ error: "Spot not found." }, { status: 404 });
+    }
+    return NextResponse.json({ spot: updated.value }, { status: 200 });
+  });
 }
 
 export async function DELETE(request: Request): Promise<NextResponse> {
@@ -218,20 +229,15 @@ export async function DELETE(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "id query parameter is required." }, { status: 400 });
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data: deleted, error } = await supabase
-    .from("spots")
-    .delete()
-    .eq("id", id)
-    .select("id")
-    .maybeSingle();
-
-  if (error) {
-    return NextResponse.json({ error: "Failed to delete spot." }, { status: 500 });
-  }
-  if (!deleted) {
+  if (!isUuid(id)) {
     return NextResponse.json({ error: "Spot not found." }, { status: 404 });
   }
 
-  return NextResponse.json({ deleted_id: deleted.id }, { status: 200 });
+  return withDb(async (tx) => {
+    const [deleted] = await tx`delete from study_spots where id = ${id} returning id`;
+    if (!deleted) {
+      return NextResponse.json({ error: "Spot not found." }, { status: 404 });
+    }
+    return NextResponse.json({ deleted_id: deleted.id }, { status: 200 });
+  });
 }

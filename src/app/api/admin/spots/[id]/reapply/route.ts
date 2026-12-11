@@ -1,18 +1,23 @@
 import { NextResponse } from "next/server";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
 import { findMatchingSpot } from "@/lib/geo";
-import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { chunk, isUuid } from "@/lib/db/client";
+import { SPOT_COLUMNS } from "@/lib/db/columns";
+import { withDb } from "@/lib/db/http";
 import type { SpotRow } from "@/lib/types";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
+const PAGE_SIZE = 500;
+
 /**
  * Re-evaluates registered spots (using nested smallest-radius priority) against
  * historical sessions with recorded coordinates.
  * Defaults to unregistered sessions (`spot_id IS NULL`); pass `{ "include_all": true }`
  * to re-evaluate all sessions with coordinates.
+ * Runs in one transaction: either every changed session is updated or none is.
  */
 export async function POST(request: Request, context: RouteContext): Promise<NextResponse> {
   if (!isAuthorizedRequest(request)) {
@@ -38,90 +43,79 @@ export async function POST(request: Request, context: RouteContext): Promise<Nex
     }
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data: allSpots, error: spotsError } = await supabase.from("spots").select("*");
-  if (spotsError) {
-    return NextResponse.json({ error: "Failed to load spots." }, { status: 500 });
-  }
-
-  const spots = (allSpots ?? []) as SpotRow[];
-  if (!spots.some((s) => s.id === id)) {
+  if (!isUuid(id)) {
     return NextResponse.json({ error: "Spot not found." }, { status: 404 });
   }
 
-  const PAGE_SIZE = 500;
-  let lastId: string | null = null;
-  let evaluatedCount = 0;
-  let updatedCount = 0;
-  const failedSessionIds: string[] = [];
-
-  while (true) {
-    let sessionsQuery = supabase
-      .from("study_sessions")
-      .select("id, spot_id, location_label, latitude, longitude, wifi_ssid")
-      .or("and(latitude.not.is.null,longitude.not.is.null),wifi_ssid.not.is.null")
-      .order("id", { ascending: true })
-      .limit(PAGE_SIZE);
-
-    if (!includeAll) {
-      sessionsQuery = sessionsQuery.is("spot_id", null);
-    }
-    if (lastId !== null) {
-      sessionsQuery = sessionsQuery.gt("id", lastId);
+  return withDb(async (tx) => {
+    const spots = (await tx`
+      select ${tx.unsafe(SPOT_COLUMNS)} from study_spots
+    `) as unknown as SpotRow[];
+    if (!spots.some((s) => s.id === id)) {
+      return NextResponse.json({ error: "Spot not found." }, { status: 404 });
     }
 
-    const { data: batch, error: sessionsError } = await sessionsQuery;
-    if (sessionsError) {
-      return NextResponse.json(
-        {
-          error: "Failed to load sessions for reapply.",
-          evaluated_count: evaluatedCount,
-          updated_count: updatedCount,
-          failed_count: failedSessionIds.length,
-          failed_session_ids: failedSessionIds,
-        },
-        { status: 500 }
-      );
-    }
+    let evaluatedCount = 0;
+    // "spot_id|label" -> ids of sessions that must change to that spot
+    const changes = new Map<string, { spotId: string | null; label: string; ids: string[] }>();
+    let lastId: string | null = null;
 
-    const rows = batch ?? [];
-    if (rows.length === 0) {
-      break;
-    }
+    while (true) {
+      const rows = (await tx`
+        select id, spot_id, location_label, latitude, longitude, wifi_ssid
+        from study_sessions
+        where ((latitude is not null and longitude is not null) or wifi_ssid is not null)
+          ${includeAll ? tx`` : tx`and spot_id is null`}
+          ${lastId !== null ? tx`and id > ${lastId}` : tx``}
+        order by id asc
+        limit ${PAGE_SIZE}
+      `) as unknown as Array<{
+        id: string;
+        spot_id: string | null;
+        location_label: string;
+        latitude: number | null;
+        longitude: number | null;
+        wifi_ssid: string | null;
+      }>;
+      if (rows.length === 0) break;
 
-    for (const row of rows) {
-      evaluatedCount += 1;
-      const match = findMatchingSpot(row.latitude, row.longitude, spots, row.wifi_ssid);
-      const nextSpotId = match?.spot.id ?? null;
-      const nextLabel = match?.spot.name ?? "Other";
-
-      if (row.spot_id !== nextSpotId || row.location_label !== nextLabel) {
-        const { error: updateError } = await supabase
-          .from("study_sessions")
-          .update({ spot_id: nextSpotId, location_label: nextLabel })
-          .eq("id", row.id);
-        if (updateError) {
-          failedSessionIds.push(row.id);
-        } else {
-          updatedCount += 1;
+      for (const row of rows) {
+        evaluatedCount += 1;
+        const match = findMatchingSpot(row.latitude, row.longitude, spots, row.wifi_ssid);
+        const nextSpotId = match?.spot.id ?? null;
+        const nextLabel = match?.spot.name ?? "Other";
+        if (row.spot_id !== nextSpotId || row.location_label !== nextLabel) {
+          const key = `${nextSpotId ?? ""}|${nextLabel}`;
+          const group = changes.get(key) ?? { spotId: nextSpotId, label: nextLabel, ids: [] };
+          group.ids.push(row.id);
+          changes.set(key, group);
         }
+      }
+
+      lastId = rows[rows.length - 1].id;
+      if (rows.length < PAGE_SIZE) break;
+    }
+
+    let updatedCount = 0;
+    for (const { spotId, label, ids } of changes.values()) {
+      for (const part of chunk(ids)) {
+        const result = await tx`
+          update study_sessions
+          set spot_id = ${spotId}, location_label = ${label}
+          where id in ${tx(part)}
+        `;
+        updatedCount += result.count;
       }
     }
 
-    lastId = rows[rows.length - 1].id;
-    if (rows.length < PAGE_SIZE) {
-      break;
-    }
-  }
-
-  const failedCount = failedSessionIds.length;
-  return NextResponse.json(
-    {
-      evaluated_count: evaluatedCount,
-      updated_count: updatedCount,
-      failed_count: failedCount,
-      failed_session_ids: failedSessionIds,
-    },
-    { status: failedCount > 0 ? 500 : 200 }
-  );
+    return NextResponse.json(
+      {
+        evaluated_count: evaluatedCount,
+        updated_count: updatedCount,
+        failed_count: 0,
+        failed_session_ids: [],
+      },
+      { status: 200 }
+    );
+  });
 }

@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { parseJsonObject } from "@/lib/admin-validation";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
-import { getAppSettingsFromSupabase, parseOccurredAt, parseOptionalString } from "@/lib/study-service";
-import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { isUuid } from "@/lib/db/client";
+import { SESSION_COLUMNS } from "@/lib/db/columns";
+import { withDb } from "@/lib/db/http";
+import { getAppSettings, parseOccurredAt, parseOptionalString } from "@/lib/study-service";
 import { getDayType, getLogicalDayBoundsUtc, getUnivPeriod } from "@/lib/time";
 import {
   toAdminSessionDto,
@@ -39,55 +41,58 @@ export async function GET(request: Request): Promise<NextResponse> {
   const rawOffset = Number(url.searchParams.get("offset") ?? 0);
   const offset = Number.isFinite(rawOffset) ? Math.max(Math.trunc(rawOffset), 0) : 0;
 
-  const supabase = getSupabaseAdmin();
-  let query = supabase
-    .from("study_sessions")
-    .select("*")
-    .order("started_at", { ascending: false })
-    .range(offset, offset + limit);
-
-  if (needsReviewOnly) {
-    query = query.eq("needs_review", true);
-  }
-  if (categoryFilter) {
-    query = query.eq("category_id", categoryFilter);
-  }
-  if (locationFilter) {
-    query = query.eq("location_label", locationFilter);
-  }
-  if (dateFilter) {
-    // "date" is a logical date: the day starts at app_settings.day_boundary_hour (JST)
-    const settings = await getAppSettingsFromSupabase(supabase);
-    const { startIso, endIso } = getLogicalDayBoundsUtc(dateFilter, settings.day_boundary_hour);
-    query = query.gte("started_at", startIso).lt("started_at", endIso);
-  }
-  if (unregisteredSpotOnly) {
-    query = query
-      .is("spot_id", null)
-      .or("and(latitude.not.is.null,longitude.not.is.null),wifi_ssid.not.is.null");
+  if (categoryFilter !== null && !isUuid(categoryFilter)) {
+    return NextResponse.json({ sessions: [], has_more: false }, { status: 200 });
   }
 
-  const [{ data: sessions, error: sessionsError }, { data: categories, error: catError }] =
-    await Promise.all([query, supabase.from("categories").select("id, name, color")]);
+  return withDb(async (tx) => {
+    let dateRange: { startIso: string; endIso: string } | null = null;
+    if (dateFilter) {
+      // "date" is a logical date: the day starts at study_settings.day_boundary_hour (JST)
+      const settings = await getAppSettings(tx);
+      dateRange = getLogicalDayBoundsUtc(dateFilter, settings.day_boundary_hour);
+    }
 
-  if (sessionsError || catError) {
-    return NextResponse.json({ error: "Failed to load sessions." }, { status: 500 });
-  }
+    // Fetch one extra row to know whether another page exists.
+    const sessions = (await tx`
+      select ${tx.unsafe(SESSION_COLUMNS)}
+      from study_sessions
+      where true
+        ${needsReviewOnly ? tx`and needs_review = true` : tx``}
+        ${categoryFilter ? tx`and category_id = ${categoryFilter}` : tx``}
+        ${locationFilter ? tx`and location_label = ${locationFilter}` : tx``}
+        ${
+          dateRange
+            ? tx`and started_at >= ${dateRange.startIso} and started_at < ${dateRange.endIso}`
+            : tx``
+        }
+        ${
+          unregisteredSpotOnly
+            ? tx`and spot_id is null
+                 and ((latitude is not null and longitude is not null) or wifi_ssid is not null)`
+            : tx``
+        }
+      order by started_at desc
+      limit ${limit + 1} offset ${offset}
+    `) as unknown as StudySessionRow[];
+    const categories = (await tx`
+      select id, name, color from study_categories
+    `) as unknown as Array<Pick<CategoryRow, "id" | "name" | "color">>;
 
-  const catMap = new Map<string, Pick<CategoryRow, "name" | "color">>();
-  for (const cat of (categories ?? []) as Array<Pick<CategoryRow, "id" | "name" | "color">>) {
-    catMap.set(cat.id, { name: cat.name, color: cat.color });
-  }
+    const catMap = new Map<string, Pick<CategoryRow, "name" | "color">>();
+    for (const cat of categories) {
+      catMap.set(cat.id, { name: cat.name, color: cat.color });
+    }
 
-  const rawRows = (sessions ?? []) as StudySessionRow[];
-  const hasMore = rawRows.length > limit;
-  const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
+    const hasMore = sessions.length > limit;
+    const pageRows = hasMore ? sessions.slice(0, limit) : sessions;
 
-  const items = pageRows.map((row) =>
-    toAdminSessionDto(row, catMap.get(row.category_id) ?? { name: "Unknown", color: "#6B7280" })
-  );
+    const items = pageRows.map((row) =>
+      toAdminSessionDto(row, catMap.get(row.category_id) ?? { name: "Unknown", color: "#6B7280" })
+    );
 
-  return NextResponse.json({ sessions: items, has_more: hasMore }, { status: 200 });
+    return NextResponse.json({ sessions: items, has_more: hasMore }, { status: 200 });
+  });
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
@@ -125,59 +130,59 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "ended_at must be >= started_at." }, { status: 400 });
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data: category } = await supabase
-    .from("categories")
-    .select("id, name, color")
-    .eq("id", categoryId)
-    .maybeSingle();
-
-  if (!category) {
+  const spotId = parseOptionalString(body.spot_id) ?? null;
+  if (!isUuid(categoryId)) {
     return NextResponse.json({ error: "Category not found." }, { status: 404 });
   }
+  if (spotId !== null && !isUuid(spotId)) {
+    return NextResponse.json({ error: "Spot not found." }, { status: 404 });
+  }
+  const startedAt = startRes.date;
+  const endedAt = endRes.date;
 
-  const spotId = parseOptionalString(body.spot_id) ?? null;
-  let locationLabel = parseOptionalString(body.location_label) ?? "Other";
-
-  if (spotId) {
-    const { data: spot } = await supabase
-      .from("spots")
-      .select("id, name")
-      .eq("id", spotId)
-      .maybeSingle();
-    if (!spot) {
-      return NextResponse.json({ error: "Spot not found." }, { status: 404 });
+  return withDb(async (tx) => {
+    const [category] = (await tx`
+      select id, name, color from study_categories where id = ${categoryId}
+    `) as unknown as Array<Pick<CategoryRow, "id" | "name" | "color">>;
+    if (!category) {
+      return NextResponse.json({ error: "Category not found." }, { status: 404 });
     }
-    locationLabel = spot.name;
-  }
 
-  const settings = await getAppSettingsFromSupabase(supabase);
-  const durationSec = Math.round((endRes.date.getTime() - startRes.date.getTime()) / 1000);
+    let locationLabel = parseOptionalString(body.location_label) ?? "Other";
+    if (spotId) {
+      const [spot] = await tx`select id, name from study_spots where id = ${spotId}`;
+      if (!spot) {
+        return NextResponse.json({ error: "Spot not found." }, { status: 404 });
+      }
+      locationLabel = spot.name;
+    }
 
-  const { data: inserted, error: insertError } = await supabase
-    .from("study_sessions")
-    .insert({
-      category_id: category.id,
-      spot_id: spotId,
-      location_label: locationLabel,
-      memo: parseOptionalString(body.memo) ?? null,
-      tag_id: "web_manual",
-      day_type: getDayType(startRes.date, settings.day_boundary_hour),
-      univ_period: getUnivPeriod(startRes.date, settings.univ_periods),
-      started_at: startRes.date.toISOString(),
-      ended_at: endRes.date.toISOString(),
-      duration_sec: durationSec,
-      needs_review: false,
-    })
-    .select("*")
-    .single();
+    const settings = await getAppSettings(tx);
+    const durationSec = Math.round((endedAt.getTime() - startedAt.getTime()) / 1000);
+    const [inserted] = await tx`
+      insert into study_sessions (
+        user_id, category_id, spot_id, location_label, memo, tag_id, day_type,
+        univ_period, started_at, ended_at, duration_sec, needs_review
+      ) values (
+        current_setting('app.user_id', true)::uuid,
+        ${category.id},
+        ${spotId},
+        ${locationLabel},
+        ${parseOptionalString(body.memo) ?? null},
+        ${"web_manual"},
+        ${getDayType(startedAt, settings.day_boundary_hour)},
+        ${getUnivPeriod(startedAt, settings.univ_periods)},
+        ${startedAt.toISOString()},
+        ${endedAt.toISOString()},
+        ${durationSec},
+        false
+      )
+      returning ${tx.unsafe(SESSION_COLUMNS)}
+    `;
 
-  if (insertError || !inserted) {
-    return NextResponse.json({ error: "Failed to create manual session." }, { status: 500 });
-  }
-
-  return NextResponse.json(
-    { session: toAdminSessionDto(inserted as StudySessionRow, category) },
-    { status: 201 }
-  );
+    return NextResponse.json(
+      { session: toAdminSessionDto(inserted as unknown as StudySessionRow, category) },
+      { status: 201 }
+    );
+  });
 }

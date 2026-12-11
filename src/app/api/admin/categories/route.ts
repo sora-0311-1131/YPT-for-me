@@ -2,25 +2,23 @@ import { NextResponse } from "next/server";
 import { isValidHexColor, parseJsonObject } from "@/lib/admin-validation";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
 import { parseOptionalString } from "@/lib/study-service";
-import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { isUuid, pgErrorCode, trySavepoint } from "@/lib/db/client";
+import { CATEGORY_COLUMNS } from "@/lib/db/columns";
+import { withDb } from "@/lib/db/http";
 
 export async function GET(request: Request): Promise<NextResponse> {
   if (!isAuthorizedRequest(request)) {
     return unauthorizedResponse();
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("categories")
-    .select("*")
-    .order("sort_order", { ascending: true })
-    .order("created_at", { ascending: true });
-
-  if (error) {
-    return NextResponse.json({ error: "Failed to load categories." }, { status: 500 });
-  }
-
-  return NextResponse.json({ categories: data ?? [] }, { status: 200 });
+  return withDb(async (tx) => {
+    const categories = await tx`
+      select ${tx.unsafe(CATEGORY_COLUMNS)}
+      from study_categories
+      order by sort_order asc, created_at asc
+    `;
+    return NextResponse.json({ categories }, { status: 200 });
+  });
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
@@ -52,21 +50,23 @@ export async function POST(request: Request): Promise<NextResponse> {
     sortOrder = body.sort_order;
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("categories")
-    .insert({ name, color, sort_order: sortOrder })
-    .select("*")
-    .single();
-
-  if (error) {
-    if (error.code === "23505") {
-      return NextResponse.json({ error: "Category name already exists." }, { status: 409 });
+  return withDb(async (tx) => {
+    const inserted = await trySavepoint(tx, async (sp) => {
+      const [row] = await sp`
+        insert into study_categories (user_id, name, color, sort_order)
+        values (current_setting('app.user_id', true)::uuid, ${name}, ${color as string}, ${sortOrder})
+        returning ${sp.unsafe(CATEGORY_COLUMNS)}
+      `;
+      return row;
+    });
+    if (!inserted.ok) {
+      if (pgErrorCode(inserted.error) === "23505") {
+        return NextResponse.json({ error: "Category name already exists." }, { status: 409 });
+      }
+      throw inserted.error;
     }
-    return NextResponse.json({ error: "Failed to create category." }, { status: 500 });
-  }
-
-  return NextResponse.json({ category: data }, { status: 201 });
+    return NextResponse.json({ category: inserted.value }, { status: 201 });
+  });
 }
 
 export async function PATCH(request: Request): Promise<NextResponse> {
@@ -116,23 +116,29 @@ export async function PATCH(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: "No updatable fields provided." }, { status: 400 });
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("categories")
-    .update(updates)
-    .eq("id", id)
-    .select("*")
-    .maybeSingle();
-
-  if (error) {
-    if (error.code === "23505") {
-      return NextResponse.json({ error: "Category name already exists." }, { status: 409 });
-    }
-    return NextResponse.json({ error: "Failed to update category." }, { status: 500 });
-  }
-  if (!data) {
+  if (!isUuid(id)) {
     return NextResponse.json({ error: "Category not found." }, { status: 404 });
   }
 
-  return NextResponse.json({ category: data }, { status: 200 });
+  return withDb(async (tx) => {
+    // Column names come from the fixed keys above, never from the request.
+    const updated = await trySavepoint(tx, async (sp) => {
+      const [row] = await sp`
+        update study_categories set ${sp(updates)}
+        where id = ${id}
+        returning ${sp.unsafe(CATEGORY_COLUMNS)}
+      `;
+      return row ?? null;
+    });
+    if (!updated.ok) {
+      if (pgErrorCode(updated.error) === "23505") {
+        return NextResponse.json({ error: "Category name already exists." }, { status: 409 });
+      }
+      throw updated.error;
+    }
+    if (!updated.value) {
+      return NextResponse.json({ error: "Category not found." }, { status: 404 });
+    }
+    return NextResponse.json({ category: updated.value }, { status: 200 });
+  });
 }

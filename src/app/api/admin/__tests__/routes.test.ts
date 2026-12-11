@@ -1,11 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { isValidHexColor, isValidSpotGroup, validateUnivPeriods } from "@/lib/admin-validation";
 
-const mockGetSupabaseAdmin = vi.fn();
+import { createFakeDb, type FakeDb, type FakeQuery } from "@/lib/db/fake-db";
 
-vi.mock("@/lib/supabase/server", () => ({
-  getSupabaseAdmin: () => mockGetSupabaseAdmin(),
-}));
+let db: FakeDb = createFakeDb();
+
+vi.mock("@/lib/db/client", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/db/client")>("@/lib/db/client");
+  return {
+    ...actual,
+    withUserTransaction: (fn: (tx: unknown, userId: string) => unknown) => fn(db.sql, "user-1"),
+  };
+});
+
+const has = (q: FakeQuery, fragment: string) => q.text.includes(fragment);
+const CAMPUS_ID = "aaaaaaaa-0000-4000-8000-0000000000c1";
+const LIBRARY_ID = "aaaaaaaa-0000-4000-8000-0000000000c2";
+const SESSION_ID = "bbbbbbbb-0000-4000-8000-000000000001";
+
+class PgError extends Error {
+  constructor(readonly code: string) {
+    super(`pg error ${code}`);
+  }
+}
 
 import { POST as postVerify } from "../verify/route";
 import { GET as getSessions, POST as postSession } from "../sessions/route";
@@ -56,6 +73,7 @@ describe("/api/admin/* routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.API_SECRET = "admin-secret";
+    db = createFakeDb();
   });
 
   it("enforces Bearer auth (401) across all admin endpoints", async () => {
@@ -134,107 +152,57 @@ describe("/api/admin/* routes", () => {
   });
 
   it("POST /api/admin/spots/[id]/reapply re-evaluates nested spots and updates matched sessions", async () => {
-    const updatedSessions: Array<{ id: string; spot_id: string | null; location_label: string }> = [];
-
-    mockGetSupabaseAdmin.mockReturnValue({
-      from: (table: string) => {
-        if (table === "spots") {
-          return {
-            select: async () => ({
-              data: [
-                {
-                  id: "campus",
-                  name: "大学キャンパス",
-                  spot_group: "Univ",
-                  latitude: 35.0262,
-                  longitude: 135.7808,
-                  radius_m: 300,
-                  wifi_ssid: null,
-                  created_at: "2026-11-25T00:00:00Z",
-                },
-                {
-                  id: "library",
-                  name: "大学図書館",
-                  spot_group: "Univ",
-                  latitude: 35.0264,
-                  longitude: 135.781,
-                  radius_m: 40,
-                  wifi_ssid: null,
-                  created_at: "2026-11-25T00:00:00Z",
-                },
-              ],
-              error: null,
-            }),
-          };
-        }
-        if (table === "study_sessions") {
-          return {
-            select: () => ({
-              or: () => ({
-                order: () => ({
-                  limit: () => ({
-                    is: async () => ({
-                      data: [
-                        {
-                          id: "s1",
-                          spot_id: null,
-                          location_label: "Other",
-                          latitude: 35.02635,
-                          longitude: 135.78095,
-                          wifi_ssid: null,
-                        },
-                        {
-                          id: "s2",
-                          spot_id: null,
-                          location_label: "Other",
-                          latitude: 35.02635,
-                          longitude: 135.78095,
-                          wifi_ssid: null,
-                        },
-                      ],
-                      error: null,
-                    }),
-                  }),
-                }),
-              }),
-            }),
-            update: (payload: { spot_id: string | null; location_label: string }) => ({
-              eq: async (_col: string, id: string) => {
-                if (id === "s2") {
-                  return { error: { message: "db error" } };
-                }
-                updatedSessions.push({ id, ...payload });
-                return { error: null };
-              },
-            }),
-          };
-        }
-        throw new Error(`Unexpected table ${table}`);
-      },
+    const spots = [
+      { id: CAMPUS_ID, name: "大学キャンパス", spot_group: "Univ", latitude: 35.0262, longitude: 135.7808, radius_m: 300, wifi_ssid: null, created_at: "2026-11-25T00:00:00Z" },
+      { id: LIBRARY_ID, name: "大学図書館", spot_group: "Univ", latitude: 35.0264, longitude: 135.781, radius_m: 40, wifi_ssid: null, created_at: "2026-11-25T00:00:00Z" },
+    ];
+    const near = { spot_id: null, location_label: "Other", latitude: 35.02635, longitude: 135.78095, wifi_ssid: null };
+    db = createFakeDb((q) => {
+      if (has(q, "from study_spots")) return spots;
+      if (has(q, "from study_sessions")) return [{ id: "s1", ...near }, { id: "s2", ...near }];
+      if (has(q, "update study_sessions")) return [{}, {}];
+      throw new Error(`Unexpected query: ${q.text}`);
     });
 
     const res = await postReapplySpot(
-      new Request("http://localhost/api/admin/spots/library/reapply", {
+      new Request(`http://localhost/api/admin/spots/${LIBRARY_ID}/reapply`, {
         method: "POST",
         headers: AUTH_HEADERS,
       }),
-      { params: Promise.resolve({ id: "library" }) }
+      { params: Promise.resolve({ id: LIBRARY_ID }) }
     );
 
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       evaluated_count: 2,
-      updated_count: 1,
-      failed_count: 1,
-      failed_session_ids: ["s2"],
+      updated_count: 2,
+      failed_count: 0,
+      failed_session_ids: [],
     });
-    expect(updatedSessions).toEqual([
-      { id: "s1", spot_id: "library", location_label: "大学図書館" },
-    ]);
+    const select = db.queries.find((q) => has(q, "from study_sessions"))!;
+    expect(select.text).toContain("and spot_id is null");
+    // Same target spot -> one grouped UPDATE for both sessions
+    const updates = db.queries.filter((q) => has(q, "update study_sessions"));
+    expect(updates).toHaveLength(1);
+    expect(updates[0].values).toEqual([LIBRARY_ID, "大学図書館", { helper: [["s1", "s2"]] }]);
+  });
+
+  it("POST /api/admin/spots/[id]/reapply returns 404 for an unknown or malformed spot id", async () => {
+    db = createFakeDb((q) => (has(q, "from study_spots") ? [] : []));
+    const unknown = await postReapplySpot(
+      new Request(`http://localhost/api/admin/spots/${CAMPUS_ID}/reapply`, { method: "POST", headers: AUTH_HEADERS }),
+      { params: Promise.resolve({ id: CAMPUS_ID }) }
+    );
+    expect(unknown.status).toBe(404);
+
+    const malformed = await postReapplySpot(
+      new Request("http://localhost/api/admin/spots/library/reapply", { method: "POST", headers: AUTH_HEADERS }),
+      { params: Promise.resolve({ id: "library" }) }
+    );
+    expect(malformed.status).toBe(404);
   });
 
   it("POST /api/admin/settings/reapply-periods re-classifies sessions with the saved timetable", async () => {
-    const updated: Array<{ id: string; univ_period: string | null }> = [];
     const sessions = [
       // 10:00 JST -> p2 (was unclassified)
       { id: "s1", started_at: "2026-11-25T01:00:00Z", univ_period: null },
@@ -242,47 +210,27 @@ describe("/api/admin/* routes", () => {
       { id: "s2", started_at: "2026-11-25T00:00:00Z", univ_period: "p1" },
       // 22:00 JST -> outside all periods (stale key cleared)
       { id: "s3", started_at: "2026-11-25T13:00:00Z", univ_period: "old_key" },
-      // 10:30 JST -> p2, but the update fails
+      // 10:30 JST -> p2 (was unclassified)
       { id: "s4", started_at: "2026-11-25T01:30:00Z", univ_period: null },
     ];
-
-    mockGetSupabaseAdmin.mockReturnValue({
-      from: (table: string) => {
-        if (table === "app_settings") {
-          return {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({
-                  data: {
-                    univ_periods: [
-                      { key: "p1", label: "1限", start: "08:50", end: "09:50" },
-                      { key: "p2", label: "2限", start: "09:50", end: "12:00" },
-                    ],
-                  },
-                  error: null,
-                }),
-              }),
-            }),
-          };
-        }
-        if (table === "study_sessions") {
-          return {
-            select: () => ({
-              order: () => ({
-                limit: () => Promise.resolve({ data: sessions, error: null }),
-              }),
-            }),
-            update: (payload: { univ_period: string | null }) => ({
-              eq: async (_col: string, id: string) => {
-                if (id === "s4") return { error: { message: "db error" } };
-                updated.push({ id, ...payload });
-                return { error: null };
-              },
-            }),
-          };
-        }
-        throw new Error(`Unexpected table ${table}`);
-      },
+    db = createFakeDb((q) => {
+      if (has(q, "from study_settings")) {
+        return [
+          {
+            day_boundary_hour: 4,
+            univ_periods: [
+              { key: "p1", label: "1限", start: "08:50", end: "09:50" },
+              { key: "p2", label: "2限", start: "09:50", end: "12:00" },
+            ],
+          },
+        ];
+      }
+      if (has(q, "select id, started_at, univ_period")) return sessions;
+      if (has(q, "update study_sessions")) {
+        const ids = (q.values[1] as { helper: [string[]] }).helper[0];
+        return ids.map(() => ({}));
+      }
+      throw new Error(`Unexpected query: ${q.text}`);
     });
 
     const res = await postReapplyPeriods(
@@ -292,34 +240,24 @@ describe("/api/admin/* routes", () => {
       })
     );
 
-    expect(res.status).toBe(500);
+    expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       evaluated_count: 4,
-      updated_count: 2,
-      failed_count: 1,
-      failed_session_ids: ["s4"],
+      updated_count: 3,
+      failed_count: 0,
+      failed_session_ids: [],
     });
-    expect(updated).toEqual([
-      { id: "s1", univ_period: "p2" },
-      { id: "s3", univ_period: null },
+    const updates = db.queries.filter((q) => has(q, "update study_sessions"));
+    expect(updates.map((q) => q.values)).toEqual([
+      ["p2", { helper: [["s1", "s4"]] }],
+      [null, { helper: [["s3"]] }],
     ]);
   });
 
-  it("POST /api/admin/settings/reapply-periods aborts when settings cannot be loaded", async () => {
-    const update = vi.fn();
-    mockGetSupabaseAdmin.mockReturnValue({
-      from: (table: string) => {
-        if (table === "app_settings") {
-          return {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({ data: null, error: { message: "down" } }),
-              }),
-            }),
-          };
-        }
-        return { update };
-      },
+  it("POST /api/admin/settings/reapply-periods returns 500 and updates nothing on a database error", async () => {
+    db = createFakeDb((q) => {
+      if (has(q, "from study_settings")) throw new Error("connection lost");
+      return [];
     });
 
     const res = await postReapplyPeriods(
@@ -329,50 +267,104 @@ describe("/api/admin/* routes", () => {
       })
     );
     expect(res.status).toBe(500);
-    expect(update).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({ error: "Database error." });
+    expect(db.queries.some((q) => has(q, "update study_sessions"))).toBe(false);
   });
 
   it("GET /api/admin/sessions applies category, location and logical-date filters", async () => {
-    const calls: Array<[string, ...unknown[]]> = [];
-    const query: Record<string, unknown> = {};
-    for (const method of ["select", "order", "range", "eq", "gte", "lt", "is", "or"]) {
-      query[method] = (...args: unknown[]) => {
-        calls.push([method, ...args]);
-        return query;
-      };
-    }
-    query.then = (resolve: (v: unknown) => unknown) => resolve({ data: [], error: null });
-
-    mockGetSupabaseAdmin.mockReturnValue({
-      from: (table: string) => {
-        if (table === "app_settings") {
-          return {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: async () => ({ data: { day_boundary_hour: 4 }, error: null }),
-              }),
-            }),
-          };
-        }
-        if (table === "categories") {
-          return { select: async () => ({ data: [], error: null }) };
-        }
-        return query;
-      },
-    });
+    db = createFakeDb((q) => (has(q, "from study_settings") ? [{ day_boundary_hour: 4 }] : []));
 
     const res = await getSessions(
       new Request(
-        "http://localhost/api/admin/sessions?category_id=cat-1&location=%E5%9B%B3%E6%9B%B8%E9%A4%A8&date=2026-11-25",
+        `http://localhost/api/admin/sessions?category_id=${CAMPUS_ID}&location=%E5%9B%B3%E6%9B%B8%E9%A4%A8&date=2026-11-25&limit=20&offset=40`,
         { headers: AUTH_HEADERS }
       )
     );
     expect(res.status).toBe(200);
-    expect(calls).toContainEqual(["eq", "category_id", "cat-1"]);
-    expect(calls).toContainEqual(["eq", "location_label", "図書館"]);
-    // Logical day 2026-11-25 starts at 04:00 JST (= 19:00 UTC the day before)
-    expect(calls).toContainEqual(["gte", "started_at", "2026-11-24T19:00:00.000Z"]);
-    expect(calls).toContainEqual(["lt", "started_at", "2026-11-25T19:00:00.000Z"]);
+    expect(await res.json()).toEqual({ sessions: [], has_more: false });
+
+    const select = db.queries.find((q) => has(q, "from study_sessions"))!;
+    expect(select.text).toContain("and category_id = $1");
+    expect(select.text).toContain("and location_label = $2");
+    expect(select.text).toContain("and started_at >= $3 and started_at < $4");
+    expect(select.text).not.toMatch(/user_id|goal_id|project_id|task_id/);
+    // Logical day 2026-11-25 starts at 04:00 JST (= 19:00 UTC the day before); one extra row for has_more
+    expect(select.values).toEqual([
+      CAMPUS_ID,
+      "図書館",
+      "2026-11-24T19:00:00.000Z",
+      "2026-11-25T19:00:00.000Z",
+      21,
+      40,
+    ]);
+  });
+
+  it("PATCH /api/admin/sessions/[id] returns 409 when reopening while another session is active", async () => {
+    db = createFakeDb((q) => {
+      if (has(q, "from study_sessions where id = $1")) {
+        return [{ id: SESSION_ID, category_id: CAMPUS_ID, started_at: "2026-11-25T01:00:00Z", ended_at: "2026-11-25T02:00:00Z" }];
+      }
+      if (has(q, "update study_sessions")) throw new PgError("23505");
+      return [];
+    });
+
+    const res = await patchSession(
+      new Request(`http://localhost/api/admin/sessions/${SESSION_ID}`, {
+        method: "PATCH",
+        headers: AUTH_HEADERS,
+        body: JSON.stringify({ ended_at: null }),
+      }),
+      { params: Promise.resolve({ id: SESSION_ID }) }
+    );
+    expect(res.status).toBe(409);
+    const update = db.queries.find((q) => has(q, "update study_sessions"))!;
+    expect(update.values[0]).toEqual({ helper: [{ ended_at: null, duration_sec: null }] });
+  });
+
+  it("returns 404 for malformed ids instead of querying", async () => {
+    const res = await deleteSession(
+      new Request("http://localhost/api/admin/sessions/not-a-uuid", { method: "DELETE", headers: AUTH_HEADERS }),
+      { params: Promise.resolve({ id: "not-a-uuid" }) }
+    );
+    expect(res.status).toBe(404);
+    expect(db.queries).toHaveLength(0);
+  });
+
+  it("POST /api/admin/categories maps a duplicate name to 409 and writes for the LifeOS user", async () => {
+    db = createFakeDb((q) => {
+      if (has(q, "insert into study_categories")) throw new PgError("23505");
+      return [];
+    });
+    const res = await postCategory(
+      new Request("http://localhost/api/admin/categories", {
+        method: "POST",
+        headers: AUTH_HEADERS,
+        body: JSON.stringify({ name: "英語", color: "#8B5CF6" }),
+      })
+    );
+    expect(res.status).toBe(409);
+    expect(db.queries[0].text).toContain("current_setting('app.user_id', true)::uuid");
+  });
+
+  it("PATCH /api/admin/settings upserts the whole row with univ_periods as jsonb", async () => {
+    db = createFakeDb((q) => {
+      if (has(q, "select day_boundary_hour")) return [];
+      if (has(q, "insert into study_settings")) return [{ day_boundary_hour: 5 }];
+      return [];
+    });
+    const res = await patchSettings(
+      new Request("http://localhost/api/admin/settings", {
+        method: "PATCH",
+        headers: AUTH_HEADERS,
+        body: JSON.stringify({ day_boundary_hour: 5 }),
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ settings: { id: 1, day_boundary_hour: 5 } });
+    const upsert = db.queries.find((q) => has(q, "insert into study_settings"))!;
+    expect(upsert.text).toContain("on conflict (user_id) do update set");
+    expect(upsert.values[0]).toBe(5);
+    expect(upsert.values[5]).toMatchObject({ json: expect.any(Array) });
   });
 
   it("GET /api/admin/sessions rejects an invalid date filter", async () => {
