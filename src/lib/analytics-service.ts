@@ -1,9 +1,9 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Tx } from "./db/client";
 import {
   fetchSanitizedSessionsInRange,
   type SanitizedSessionRow,
 } from "./dashboard-service";
-import { getAppSettingsFromSupabase } from "./study-service";
+import { getAppSettings } from "./study-service";
 import {
   addDaysToYmd,
   getDayTypeForLogicalDate,
@@ -354,17 +354,17 @@ export function buildAnalyticsSummary(params: {
 }
 
 export async function getPublicAnalyticsData(
-  supabase: SupabaseClient,
+  db: Tx,
   days = 90,
   now: Date = new Date()
 ): Promise<PublicAnalyticsResponse> {
-  const settings = await getAppSettingsFromSupabase(supabase);
+  const settings = await getAppSettings(db);
   const todayLogicalDate = getLogicalDateJst(now, settings.day_boundary_hour);
   const lookbackDays = Math.max(CALENDAR_DAYS, days);
   const startDate = addDaysToYmd(todayLogicalDate, -(lookbackDays - 1));
   const { startIso } = getLogicalDayBoundsUtc(startDate, settings.day_boundary_hour);
 
-  const sessions = await fetchSanitizedSessionsInRange(supabase, startIso);
+  const sessions = await fetchSanitizedSessionsInRange(db, startIso);
 
   return buildAnalyticsSummary({
     sessions,
