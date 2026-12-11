@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
 import { getPublicDashboardData } from "@/lib/dashboard-service";
 import { parseOptionalString } from "@/lib/study-service";
-import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { withUserTransaction } from "@/lib/db/client";
 
 export const dynamic = "force-dynamic";
 
@@ -52,15 +52,17 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
 
   try {
-    const supabase = getSupabaseAdmin();
-    const data = await getPublicDashboardData(supabase, {
-      category_id: categoryId,
-      location,
-      date: rawDate,
-      limit,
-    });
+    const data = await withUserTransaction((tx) =>
+      getPublicDashboardData(tx, {
+        category_id: categoryId,
+        location,
+        date: rawDate,
+        limit,
+      })
+    );
     return NextResponse.json(data, { status: 200 });
-  } catch {
+  } catch (error) {
+    console.error("[db] failed to load public data", error);
     return NextResponse.json({ error: "Failed to load dashboard data." }, { status: 500 });
   }
 }

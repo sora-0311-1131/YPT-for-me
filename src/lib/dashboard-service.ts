@@ -1,5 +1,5 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
-import { getAppSettingsFromSupabase } from "./study-service";
+import type { Tx } from "./db/client";
+import { getAppSettings } from "./study-service";
 import {
   addDaysToYmd,
   calculateStreak,
@@ -242,34 +242,25 @@ export function buildDashboardSummary(params: {
 }
 
 export async function fetchSanitizedSessionsInRange(
-  supabase: SupabaseClient,
+  db: Tx,
   startIso: string,
   endIso?: string
 ): Promise<SanitizedSessionRow[]> {
   const all: SanitizedSessionRow[] = [];
   let lastId: string | null = null;
 
+  // Keyset pagination by id keeps each round trip bounded.
   while (true) {
-    let query = supabase
-      .from("study_sessions")
-      .select(PUBLIC_SESSION_COLUMNS)
-      .gte("started_at", startIso)
-      .order("id", { ascending: true })
-      .limit(PAGE_SIZE);
+    const batch = (await db`
+      select ${db.unsafe(PUBLIC_SESSION_COLUMNS)}
+      from study_sessions
+      where started_at >= ${startIso}
+        ${endIso ? db`and started_at < ${endIso}` : db``}
+        ${lastId !== null ? db`and id > ${lastId}` : db``}
+      order by id asc
+      limit ${PAGE_SIZE}
+    `) as unknown as SanitizedSessionRow[];
 
-    if (endIso) {
-      query = query.lt("started_at", endIso);
-    }
-    if (lastId !== null) {
-      query = query.gt("id", lastId);
-    }
-
-    const { data, error } = await query;
-    if (error) {
-      throw new Error("Failed to load study sessions for dashboard.");
-    }
-
-    const batch = (data ?? []) as SanitizedSessionRow[];
     if (batch.length === 0) {
       break;
     }
@@ -285,12 +276,12 @@ export async function fetchSanitizedSessionsInRange(
 }
 
 export async function getPublicDashboardData(
-  supabase: SupabaseClient,
+  db: Tx,
   filters?: DashboardQueryOptions,
   now: Date = new Date(),
   streakChunkDays: number = STREAK_CHUNK_DAYS
 ): Promise<PublicDashboardResponse> {
-  const settings = await getAppSettingsFromSupabase(supabase);
+  const settings = await getAppSettings(db);
   const todayLogicalDate = getLogicalDateJst(now, settings.day_boundary_hour);
   let windowStartDate = addDaysToYmd(todayLogicalDate, -(streakChunkDays - 1));
   const { startIso: initialSinceIso } = getLogicalDayBoundsUtc(
@@ -304,38 +295,31 @@ export async function getPublicDashboardData(
       ? getLogicalDayBoundsUtc(filters.date, settings.day_boundary_hour)
       : null;
 
-  const [initialSessions, activeRes, categoriesRes, dateSessions] = await Promise.all([
-    fetchSanitizedSessionsInRange(supabase, initialSinceIso),
-    supabase
-      .from("study_sessions")
-      .select(PUBLIC_SESSION_COLUMNS)
-      .is("ended_at", null)
-      .maybeSingle(),
-    supabase
-      .from("categories")
-      .select("id, name, color, sort_order, is_archived")
-      .order("sort_order", { ascending: true })
-      .order("created_at", { ascending: true }),
-    dateBounds
-      ? fetchSanitizedSessionsInRange(supabase, dateBounds.startIso, dateBounds.endIso)
-      : Promise.resolve(undefined),
-  ]);
-
-  if (activeRes.error || categoriesRes.error) {
-    throw new Error("Failed to load dashboard metadata.");
-  }
+  // Queries run one after another: a transaction is a single connection.
+  const initialSessions = await fetchSanitizedSessionsInRange(db, initialSinceIso);
+  const [activeRow] = (await db`
+    select ${db.unsafe(PUBLIC_SESSION_COLUMNS)}
+    from study_sessions
+    where ended_at is null
+    limit 1
+  `) as unknown as SanitizedSessionRow[];
+  const categories = (await db`
+    select id, name, color, sort_order, is_archived
+    from study_categories
+    order by sort_order asc, created_at asc
+  `) as unknown as Array<Pick<CategoryRow, "id" | "name" | "color" | "sort_order" | "is_archived">>;
+  const dateSessions = dateBounds
+    ? await fetchSanitizedSessionsInRange(db, dateBounds.startIso, dateBounds.endIso)
+    : undefined;
 
   const allSessions = [...initialSessions];
-  const categories = (categoriesRes.data ?? []) as Array<
-    Pick<CategoryRow, "id" | "name" | "color" | "sort_order" | "is_archived">
-  >;
 
   // If the streak reaches the start of the loaded window (accounting for today not yet met -> loadedDays - 1),
   // walk further back in chunks until the streak breaks or no older sessions exist.
   let summary = buildDashboardSummary({
     sessions: allSessions,
     historySessions: dateSessions,
-    activeRow: (activeRes.data as SanitizedSessionRow | null) ?? null,
+    activeRow: activeRow ?? null,
     categories,
     settings,
     now,
@@ -358,7 +342,7 @@ export async function getPublicDashboardData(
     ).startIso;
 
     const olderBatch = await fetchSanitizedSessionsInRange(
-      supabase,
+      db,
       prevWindowStartIso,
       prevWindowEndIso
     );
@@ -372,7 +356,7 @@ export async function getPublicDashboardData(
     summary = buildDashboardSummary({
       sessions: allSessions,
       historySessions: dateSessions,
-      activeRow: (activeRes.data as SanitizedSessionRow | null) ?? null,
+      activeRow: activeRow ?? null,
       categories,
       settings,
       now,

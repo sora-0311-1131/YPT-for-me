@@ -3,11 +3,14 @@ import { buildAnalyticsSummary, getPressureBand } from "@/lib/analytics-service"
 import { DEFAULT_APP_SETTINGS } from "@/lib/study-service";
 
 const mockGetPublicAnalyticsData = vi.fn();
-const mockGetSupabaseAdmin = vi.fn(() => ({ fake: true }));
-
-vi.mock("@/lib/supabase/server", () => ({
-  getSupabaseAdmin: () => mockGetSupabaseAdmin(),
-}));
+vi.mock("@/lib/db/client", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/db/client")>("@/lib/db/client");
+  return {
+    ...actual,
+    withUserTransaction: (fn: (tx: unknown, userId: string) => unknown) =>
+      fn({ fake: true }, "user-1"),
+  };
+});
 
 vi.mock("@/lib/analytics-service", async () => {
   const actual = await vi.importActual<typeof import("@/lib/analytics-service")>(
@@ -46,6 +49,8 @@ describe("buildAnalyticsSummary", () => {
         weather_code: 0, // sunny
         temperature_c: 15,
         pressure_hpa: 1018, // high
+        pressure_diff_3h: null,
+        pressure_diff_6h: null,
         day_type: "weekday" as const,
         univ_period: "period_1",
         started_at: "2026-11-25T00:30:00.000Z",
@@ -60,6 +65,8 @@ describe("buildAnalyticsSummary", () => {
         weather_code: 61, // rainy
         temperature_c: 11,
         pressure_hpa: 1001, // low
+        pressure_diff_3h: null,
+        pressure_diff_6h: null,
         day_type: "weekday" as const,
         univ_period: "after_school",
         started_at: "2026-11-24T11:00:00.000Z",
@@ -119,6 +126,8 @@ describe("buildAnalyticsSummary", () => {
       weather_code: 0,
       temperature_c: 15,
       pressure_hpa: 1010,
+      pressure_diff_3h: null,
+      pressure_diff_6h: null,
       day_type: "weekday" as const,
       univ_period: null,
       started_at: startedAtIso,
