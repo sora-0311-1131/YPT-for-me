@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { parseJsonObject } from "@/lib/admin-validation";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
-import { getAppSettings, parseOccurredAt, parseOptionalString } from "@/lib/study-service";
+import { getAppSettingsFromSupabase, parseOccurredAt, parseOptionalString } from "@/lib/study-service";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { getDayType, getUnivPeriod } from "@/lib/time";
 import { toAdminSessionDto, type StudySessionRow } from "@/lib/types";
@@ -56,7 +56,7 @@ export async function PATCH(request: Request, context: RouteContext): Promise<Ne
     nextStartedAt = res.date;
     updates.started_at = nextStartedAt.toISOString();
 
-    const settings = await getAppSettings(supabase);
+    const settings = await getAppSettingsFromSupabase(supabase);
     updates.day_type = getDayType(nextStartedAt, settings.day_boundary_hour);
     updates.univ_period = getUnivPeriod(nextStartedAt, settings.univ_periods);
   }

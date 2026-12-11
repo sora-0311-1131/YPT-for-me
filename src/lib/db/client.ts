@@ -14,7 +14,43 @@ import postgres from "postgres";
 
 export type Db = postgres.Sql | postgres.TransactionSql;
 
+/** A user-scoped transaction from `withUserTransaction`. Services take this. */
+export type Tx = postgres.TransactionSql;
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Guard user input before comparing it to a uuid column (invalid text would raise 22P02). */
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
+/** Postgres error code (e.g. "23505") of a thrown postgres.js error, if any. */
+export function pgErrorCode(error: unknown): string | undefined {
+  if (error && typeof error === "object" && "code" in error) {
+    const code = (error as { code: unknown }).code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Runs `fn` in a savepoint. A failing statement inside a transaction aborts the
+ * whole transaction, so any query whose error we want to handle and continue
+ * after (e.g. unique violations on idempotency keys) must run through this.
+ */
+export async function trySavepoint<T>(
+  tx: Tx,
+  fn: (sp: Tx) => Promise<T>
+): Promise<{ ok: true; value: T } | { ok: false; error: unknown }> {
+  try {
+    const value = (await tx.savepoint(fn)) as T;
+    return { ok: true, value };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+const TIMESTAMPTZ_OID = 1184;
 
 let cachedSql: postgres.Sql | null = null;
 
@@ -45,6 +81,17 @@ export function getSql(): postgres.Sql {
     idle_timeout: 20,
     connect_timeout: 10,
     ssl: "require",
+    types: {
+      // Return timestamptz as ISO 8601 strings (what the app and its API
+      // responses used with supabase-js) instead of Date objects.
+      timestamptz: {
+        to: TIMESTAMPTZ_OID,
+        from: [TIMESTAMPTZ_OID],
+        serialize: (value: unknown) =>
+          value instanceof Date ? value.toISOString() : String(value),
+        parse: (value: string) => new Date(value).toISOString(),
+      },
+    },
   });
 
   return cachedSql;
@@ -58,7 +105,7 @@ export function getSql(): postgres.Sql {
  * must go through this helper; outside it, RLS returns no rows.
  */
 export async function withUserTransaction<T>(
-  fn: (tx: postgres.TransactionSql, userId: string) => Promise<T>,
+  fn: (tx: Tx, userId: string) => Promise<T>,
   options: { sql?: postgres.Sql; userId?: string } = {}
 ): Promise<T> {
   const sql = options.sql ?? getSql();

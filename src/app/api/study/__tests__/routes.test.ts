@@ -4,11 +4,14 @@ import { parseCoordinates, parseOccurredAt } from "@/lib/study-service";
 const mockGetStudyStatus = vi.fn();
 const mockStartStudySession = vi.fn();
 const mockStopStudySession = vi.fn();
-const mockGetSupabaseAdmin = vi.fn(() => ({ fake: true }));
-
-vi.mock("@/lib/supabase/server", () => ({
-  getSupabaseAdmin: () => mockGetSupabaseAdmin(),
-}));
+vi.mock("@/lib/db/client", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/db/client")>("@/lib/db/client");
+  return {
+    ...actual,
+    withUserTransaction: (fn: (tx: unknown, userId: string) => unknown) =>
+      fn({ fake: true }, "user-1"),
+  };
+});
 
 vi.mock("@/lib/study-service", async () => {
   const actual = await vi.importActual<typeof import("@/lib/study-service")>("@/lib/study-service");

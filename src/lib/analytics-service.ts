@@ -3,7 +3,7 @@ import {
   fetchSanitizedSessionsInRange,
   type SanitizedSessionRow,
 } from "./dashboard-service";
-import { getAppSettings } from "./study-service";
+import { getAppSettingsFromSupabase } from "./study-service";
 import {
   addDaysToYmd,
   getDayTypeForLogicalDate,
@@ -358,7 +358,7 @@ export async function getPublicAnalyticsData(
   days = 90,
   now: Date = new Date()
 ): Promise<PublicAnalyticsResponse> {
-  const settings = await getAppSettings(supabase);
+  const settings = await getAppSettingsFromSupabase(supabase);
   const todayLogicalDate = getLogicalDateJst(now, settings.day_boundary_hour);
   const lookbackDays = Math.max(CALENDAR_DAYS, days);
   const startDate = addDaysToYmd(todayLogicalDate, -(lookbackDays - 1));

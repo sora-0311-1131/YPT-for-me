@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { parseJsonObject, validateUnivPeriods } from "@/lib/admin-validation";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
-import { getAppSettings } from "@/lib/study-service";
+import { getAppSettingsFromSupabase } from "@/lib/study-service";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 
 export async function GET(request: Request): Promise<NextResponse> {
@@ -10,7 +10,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
 
   const supabase = getSupabaseAdmin();
-  const settings = await getAppSettings(supabase);
+  const settings = await getAppSettingsFromSupabase(supabase);
   return NextResponse.json({ settings }, { status: 200 });
 }
 

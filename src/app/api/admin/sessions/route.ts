@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { parseJsonObject } from "@/lib/admin-validation";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
-import { getAppSettings, parseOccurredAt, parseOptionalString } from "@/lib/study-service";
+import { getAppSettingsFromSupabase, parseOccurredAt, parseOptionalString } from "@/lib/study-service";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { getDayType, getLogicalDayBoundsUtc, getUnivPeriod } from "@/lib/time";
 import {
@@ -57,7 +57,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
   if (dateFilter) {
     // "date" is a logical date: the day starts at app_settings.day_boundary_hour (JST)
-    const settings = await getAppSettings(supabase);
+    const settings = await getAppSettingsFromSupabase(supabase);
     const { startIso, endIso } = getLogicalDayBoundsUtc(dateFilter, settings.day_boundary_hour);
     query = query.gte("started_at", startIso).lt("started_at", endIso);
   }
@@ -151,7 +151,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     locationLabel = spot.name;
   }
 
-  const settings = await getAppSettings(supabase);
+  const settings = await getAppSettingsFromSupabase(supabase);
   const durationSec = Math.round((endRes.date.getTime() - startRes.date.getTime()) / 1000);
 
   const { data: inserted, error: insertError } = await supabase

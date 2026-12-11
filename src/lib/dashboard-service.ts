@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getAppSettings } from "./study-service";
+import { getAppSettingsFromSupabase } from "./study-service";
 import {
   addDaysToYmd,
   calculateStreak,
@@ -290,7 +290,7 @@ export async function getPublicDashboardData(
   now: Date = new Date(),
   streakChunkDays: number = STREAK_CHUNK_DAYS
 ): Promise<PublicDashboardResponse> {
-  const settings = await getAppSettings(supabase);
+  const settings = await getAppSettingsFromSupabase(supabase);
   const todayLogicalDate = getLogicalDateJst(now, settings.day_boundary_hour);
   let windowStartDate = addDaysToYmd(todayLogicalDate, -(streakChunkDays - 1));
   const { startIso: initialSinceIso } = getLogicalDayBoundsUtc(
