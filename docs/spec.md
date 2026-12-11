@@ -1,5 +1,6 @@
 # YPT for me — 技術仕様書（完全版）
 
+> **2026-12 追記（LifeOS との DB のみ統合）**：DB は LifeOS の Supabase プロジェクトに移った。テーブル名は `study_settings` / `study_categories` / `study_spots` / `study_sessions`（すべて `user_id` 付き）、サーバーは権限を絞った DB ロール `ypt_app` で直接つなぐ（`service_role` は使わない）。テーブル定義・RLS・マイグレーションは LifeOS 側で管理し、本書の §3（DB）とリポジトリ内の `supabase/migrations/` は移行前の記録として残している。最新の仕様は LifeOS `docs/study/design.md` §8 を参照。
 ## 1. 設計方針
 
 - **単一ユーザー前提**: 完全自分専用として設計し、複雑なマルチテナント認証を排除して開発・運用コストを最小化する。
@@ -286,7 +287,8 @@ src/
 │   ├── dashboard/                # TimerCard, KpiSummary, CategoryBreakdown, AnalyticsView
 │   └── admin/                    # CategoriesTab, SpotsTab, SettingsTab, useAdminData
 └── lib/
-    ├── supabase/                 # server.ts (service_role), client.ts (anon/realtime)
+    ├── db/                       # LifeOS DB 接続（postgres.js・ypt_app）、列の一覧、テスト用フェイク DB
+    ├── supabase/                 # client.ts (LifeOS の anon キーで Realtime 購読のみ)
     ├── auth.ts                   # Bearer トークン検証
     ├── geo.ts                    # Haversine距離計算 & 入れ子スポット判定
     ├── weather.ts                # Open-Meteo 気象データ取得（タイムアウト付き）
