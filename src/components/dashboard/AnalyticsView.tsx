@@ -1,10 +1,15 @@
 "use client";
 
 import { useAuth } from "@/components/AuthGate";
-import { Calendar, Cloud, Clock, Gauge, MapPin, TrendingDown } from "lucide-react";
+import { Calendar, Cloud, Clock, Gauge, MapPin, Sparkles, TrendingDown } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { CalendarDayItem, PublicAnalyticsResponse } from "@/lib/analytics-service";
 import { formatDurationHm } from "@/lib/format";
+import { AnalyticsKpiCards } from "./AnalyticsKpiCards";
+import { CategoryDonutChart } from "./CategoryDonutChart";
+import { HourlyTrendChart } from "./HourlyTrendChart";
+import { StudyTimeChart } from "./StudyTimeChart";
+import { WrappedModal } from "./WrappedModal";
 
 interface AnalyticsViewProps {
   refreshTick: number;
@@ -49,6 +54,7 @@ export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
     hour: number;
     sec: number;
   } | null>(null);
+  const [wrappedOpen, setWrappedOpen] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -132,14 +138,38 @@ export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
   const visibleWeather = data.weather.filter((w) => w.session_count > 0);
   const visiblePressure = data.pressure.filter((p) => p.session_count > 0);
   const visiblePressureTrend = (data.pressure_trend ?? []).filter((p) => p.session_count > 0);
+  const wrappedYear = Number(data.today_logical_date.slice(0, 4)) || 2026;
 
   return (
     <div className="space-y-4 sm:space-y-6">
+      {/* Year Wrapped Banner */}
+      <button
+        type="button"
+        onClick={() => setWrappedOpen(true)}
+        className="group flex w-full items-center justify-between gap-4 rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-5 py-4 text-left text-white shadow-sm transition hover:brightness-110 sm:px-6 sm:py-5"
+      >
+        <div className="min-w-0">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-amber-200 uppercase">
+            <Sparkles className="h-3.5 w-3.5" />
+            Year in Review
+          </div>
+          <p className="mt-0.5 text-base font-black tracking-tight sm:text-lg">
+            {wrappedYear} Wrapped を見る
+          </p>
+          <p className="mt-0.5 text-xs text-white/80">
+            今年の合計勉強時間・最長ストリーク・集中タイプをストーリー形式で振り返る
+          </p>
+        </div>
+        <span className="shrink-0 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-semibold backdrop-blur-sm transition group-hover:bg-white/25">
+          開く →
+        </span>
+      </button>
+
       {/* Period Selector & Summary */}
       <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-4 shadow-sm sm:flex-row sm:items-center sm:px-5 dark:border-zinc-800 dark:bg-zinc-900/70">
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm sm:justify-start sm:gap-3">
           <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-            集計期間: 直近{days}日間
+            集計期間: 直近{data.days}日間
           </span>
           <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400">
             計 {formatDurationHm(data.total_sec)} / {data.total_sessions}セッション
@@ -162,6 +192,24 @@ export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Studyplus-style KPI Cards */}
+      <AnalyticsKpiCards
+        days={data.days}
+        totalSec={data.total_sec}
+        totalSessions={data.total_sessions}
+        kpi={data.kpi}
+        streak={data.streak}
+      />
+
+      {/* Studyplus-style Stacked Bar Chart (Daily / Weekly / Monthly) */}
+      <StudyTimeChart timeSeries={data.time_series} />
+
+      {/* Category Donut & Hourly Trend */}
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
+        <CategoryDonutChart categories={data.categories} totalSec={data.total_sec} />
+        <HourlyTrendChart items={data.hourly_distribution} />
       </div>
 
       {/* 1. GitHub Grass Calendar (always 365 days) */}
@@ -446,6 +494,14 @@ export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
           </div>
         )}
       </section>
+
+      {wrappedOpen && (
+        <WrappedModal
+          year={wrappedYear}
+          onClose={() => setWrappedOpen(false)}
+          onUnauthorized={logout}
+        />
+      )}
     </div>
   );
 }
