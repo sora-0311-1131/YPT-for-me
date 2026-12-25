@@ -101,6 +101,7 @@ export function WrappedModal({ year: initialYear, onClose, onUnauthorized }: Wra
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
+      if (e.target instanceof HTMLSelectElement) return;
       if (e.key === "ArrowRight") goNext();
       if (e.key === "ArrowLeft") goPrev();
     };
@@ -165,7 +166,10 @@ export function WrappedModal({ year: initialYear, onClose, onUnauthorized }: Wra
               <Sparkles className="h-4 w-4 text-amber-300" />
               <select
                 value={year}
-                onChange={(e) => setYear(Number(e.target.value))}
+                onChange={(e) => {
+                  setYear(Number(e.target.value));
+                  e.currentTarget.blur();
+                }}
                 aria-label="対象年を選択"
                 className="rounded-lg bg-white/10 px-2 py-1 text-xs font-semibold text-white backdrop-blur-sm focus:outline-none focus:ring-2 focus:ring-white/40"
               >
@@ -189,7 +193,7 @@ export function WrappedModal({ year: initialYear, onClose, onUnauthorized }: Wra
         </div>
 
         {/* Slide Content */}
-        <div className="relative flex flex-1 flex-col justify-center overflow-y-auto px-6 py-6 sm:px-7">
+        <div className="relative flex flex-1 flex-col overflow-y-auto px-6 py-6 sm:px-7 [&>*]:my-auto">
           {loading ? (
             <div className="space-y-4 text-center">
               <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-white/20 border-t-white" />

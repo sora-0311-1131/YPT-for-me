@@ -63,4 +63,18 @@ describe("GET /api/analytics/wrapped route", () => {
     expect(ok.status).toBe(200);
     expect(mockGetWrappedData).toHaveBeenCalledWith({ fake: true }, 2026);
   });
+
+  it("passes undefined year when omitted so service resolves logical year using day_boundary_hour", async () => {
+    mockGetWrappedData.mockResolvedValueOnce({
+      year: 2026,
+      total_sec: 0,
+      total_sessions: 0,
+    });
+
+    const ok = await getWrapped(
+      new Request("http://localhost/api/analytics/wrapped", { headers: AUTH_HEADERS })
+    );
+    expect(ok.status).toBe(200);
+    expect(mockGetWrappedData).toHaveBeenCalledWith({ fake: true }, undefined);
+  });
 });

@@ -169,7 +169,7 @@ export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
       <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-4 shadow-sm sm:flex-row sm:items-center sm:px-5 dark:border-zinc-800 dark:bg-zinc-900/70">
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm sm:justify-start sm:gap-3">
           <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-            集計期間: 直近{days}日間
+            集計期間: 直近{data.days}日間
           </span>
           <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400">
             計 {formatDurationHm(data.total_sec)} / {data.total_sessions}セッション
@@ -196,7 +196,7 @@ export function AnalyticsView({ refreshTick }: AnalyticsViewProps) {
 
       {/* Studyplus-style KPI Cards */}
       <AnalyticsKpiCards
-        days={days}
+        days={data.days}
         totalSec={data.total_sec}
         totalSessions={data.total_sessions}
         kpi={data.kpi}

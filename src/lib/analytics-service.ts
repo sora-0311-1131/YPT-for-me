@@ -310,12 +310,13 @@ function finalizeBuckets(
 
 export function buildAnalyticsSummary(params: {
   sessions: SanitizedSessionRow[];
+  streakSessions?: Array<Pick<SanitizedSessionRow, "started_at" | "ended_at" | "duration_sec">>;
   categories?: Array<Pick<CategoryRow, "id" | "name" | "color">>;
   settings: AppSettingsRow;
   days: number;
   now: Date;
 }): PublicAnalyticsResponse {
-  const { sessions, categories = [], settings, days, now } = params;
+  const { sessions, streakSessions, categories = [], settings, days, now } = params;
   const todayLogicalDate = getLogicalDateJst(now, settings.day_boundary_hour);
   const calendarStartDate = addDaysToYmd(todayLogicalDate, -(CALENDAR_DAYS - 1));
   const periodStartDate = addDaysToYmd(todayLogicalDate, -(days - 1));
@@ -407,10 +408,12 @@ export function buildAnalyticsSummary(params: {
     const startDate = new Date(row.started_at);
     const logicalDate = getLogicalDateJst(startDate, settings.day_boundary_hour);
 
-    allDailyMinutes.set(
-      logicalDate,
-      (allDailyMinutes.get(logicalDate) ?? 0) + row.duration_sec / 60
-    );
+    if (!streakSessions) {
+      allDailyMinutes.set(
+        logicalDate,
+        (allDailyMinutes.get(logicalDate) ?? 0) + row.duration_sec / 60
+      );
+    }
 
     const calBucket = calendarAgg.get(logicalDate);
     if (calBucket) {
@@ -541,7 +544,22 @@ export function buildAnalyticsSummary(params: {
     best_day: bestDay,
   };
 
-  // Streak summary
+  // Streak summary (computed across full history when streakSessions is provided)
+  if (streakSessions) {
+    for (const row of streakSessions) {
+      if (row.ended_at === null || row.duration_sec === null || row.duration_sec <= 0) {
+        continue;
+      }
+      const logicalDate = getLogicalDateJst(
+        new Date(row.started_at),
+        settings.day_boundary_hour
+      );
+      allDailyMinutes.set(
+        logicalDate,
+        (allDailyMinutes.get(logicalDate) ?? 0) + row.duration_sec / 60
+      );
+    }
+  }
   const currentStreakDays = calculateStreak(
     allDailyMinutes,
     todayLogicalDate,
@@ -688,6 +706,55 @@ export function buildAnalyticsSummary(params: {
   };
 }
 
+const STREAK_PAGE_SIZE = 500;
+
+async function fetchAllCompletedSessionDurations(
+  supabase: SupabaseClient
+): Promise<Array<Pick<SanitizedSessionRow, "started_at" | "ended_at" | "duration_sec">>> {
+  const all: Array<Pick<SanitizedSessionRow, "started_at" | "ended_at" | "duration_sec">> = [];
+  let lastId: string | null = null;
+
+  while (true) {
+    let query = supabase
+      .from("study_sessions")
+      .select("id, started_at, ended_at, duration_sec")
+      .not("ended_at", "is", null)
+      .gt("duration_sec", 0)
+      .order("id", { ascending: true })
+      .limit(STREAK_PAGE_SIZE);
+
+    if (lastId !== null) {
+      query = query.gt("id", lastId);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      throw new Error("Failed to load session durations for streaks.");
+    }
+
+    const batch = (data ?? []) as Array<
+      Pick<SanitizedSessionRow, "id" | "started_at" | "ended_at" | "duration_sec">
+    >;
+    if (batch.length === 0) {
+      break;
+    }
+
+    for (const row of batch) {
+      all.push({
+        started_at: row.started_at,
+        ended_at: row.ended_at,
+        duration_sec: row.duration_sec,
+      });
+    }
+    lastId = batch[batch.length - 1].id;
+    if (batch.length < STREAK_PAGE_SIZE) {
+      break;
+    }
+  }
+
+  return all;
+}
+
 export async function getPublicAnalyticsData(
   supabase: SupabaseClient,
   days = 90,
@@ -705,8 +772,9 @@ export async function getPublicAnalyticsData(
   const startDate = [calendarStartDate, periodStartDate, monthlyStartDate].sort()[0];
   const { startIso } = getLogicalDayBoundsUtc(startDate, settings.day_boundary_hour);
 
-  const [sessions, categoriesRes] = await Promise.all([
+  const [sessions, streakSessions, categoriesRes] = await Promise.all([
     fetchSanitizedSessionsInRange(supabase, startIso),
+    fetchAllCompletedSessionDurations(supabase),
     supabase.from("categories").select("id, name, color"),
   ]);
 
@@ -720,6 +788,7 @@ export async function getPublicAnalyticsData(
 
   return buildAnalyticsSummary({
     sessions,
+    streakSessions,
     categories,
     settings,
     days,

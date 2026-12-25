@@ -200,4 +200,56 @@ describe("Studyplus-style analytics extensions", () => {
     expect(serialized).not.toContain("memo");
     expect(serialized).not.toContain("wifi_ssid");
   });
+
+  it("computes current and longest streaks from streakSessions beyond 365 days", () => {
+    const now = new Date("2026-12-25T05:00:00.000Z"); // 2026-12-25 14:00 JST
+    // Only 1 recent session passed as `sessions`, but `streakSessions` holds a 4-day streak from 2 years ago
+    const streakSessions = [
+      // Historical 4-day streak in 2024
+      {
+        started_at: "2024-05-01T05:00:00.000Z",
+        ended_at: "2024-05-01T06:00:00.000Z",
+        duration_sec: 3600,
+      },
+      {
+        started_at: "2024-05-02T05:00:00.000Z",
+        ended_at: "2024-05-02T06:00:00.000Z",
+        duration_sec: 3600,
+      },
+      {
+        started_at: "2024-05-03T05:00:00.000Z",
+        ended_at: "2024-05-03T06:00:00.000Z",
+        duration_sec: 3600,
+      },
+      {
+        started_at: "2024-05-04T05:00:00.000Z",
+        ended_at: "2024-05-04T06:00:00.000Z",
+        duration_sec: 3600,
+      },
+      // Current 2-day streak
+      {
+        started_at: "2026-12-24T05:00:00.000Z",
+        ended_at: "2026-12-24T06:00:00.000Z",
+        duration_sec: 3600,
+      },
+      {
+        started_at: "2026-12-25T02:00:00.000Z",
+        ended_at: "2026-12-25T03:00:00.000Z",
+        duration_sec: 3600,
+      },
+    ];
+
+    const summary = buildAnalyticsSummary({
+      sessions: [],
+      streakSessions,
+      settings: { ...DEFAULT_APP_SETTINGS, streak_min_minutes: 30 },
+      days: 30,
+      now,
+    });
+
+    expect(summary.streak.current_streak_days).toBe(2);
+    expect(summary.streak.longest_streak_days).toBe(4);
+    expect(summary.streak.longest_streak_start).toBe("2024-05-01");
+    expect(summary.streak.longest_streak_end).toBe("2024-05-04");
+  });
 });

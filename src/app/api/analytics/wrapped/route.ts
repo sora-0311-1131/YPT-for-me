@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAuthorizedRequest, unauthorizedResponse } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
-import { getJstParts } from "@/lib/time";
 import { getWrappedData } from "@/lib/wrapped-service";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +13,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   const url = new URL(request.url);
   const rawYear = url.searchParams.get("year");
 
-  let year = getJstParts(new Date()).year;
+  let year: number | undefined;
   if (rawYear !== null) {
     const parsed = Number(rawYear);
     if (!Number.isInteger(parsed) || parsed < 2020 || parsed > 2100) {

@@ -385,13 +385,15 @@ export function buildWrappedSummary(params: {
 
 export async function getWrappedData(
   supabase: SupabaseClient,
-  year: number,
+  year?: number,
   now: Date = new Date()
 ): Promise<WrappedResponse> {
   const settings = await getAppSettings(supabase);
-  const { startIso } = getLogicalDayBoundsUtc(`${year}-01-01`, settings.day_boundary_hour);
+  const targetYear =
+    year ?? Number(getLogicalDateJst(now, settings.day_boundary_hour).slice(0, 4));
+  const { startIso } = getLogicalDayBoundsUtc(`${targetYear}-01-01`, settings.day_boundary_hour);
   const { startIso: endIso } = getLogicalDayBoundsUtc(
-    `${year + 1}-01-01`,
+    `${targetYear + 1}-01-01`,
     settings.day_boundary_hour
   );
 
@@ -412,7 +414,7 @@ export async function getWrappedData(
     sessions,
     categories,
     settings,
-    year,
+    year: targetYear,
     now,
   });
 }
