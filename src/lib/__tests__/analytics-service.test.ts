@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildAnalyticsSummary, getPressureTrend } from "../analytics-service";
+import {
+  buildAnalyticsSummary,
+  calculateLongestStreak,
+  getPressureTrend,
+} from "../analytics-service";
 import type { SanitizedSessionRow } from "../dashboard-service";
 import { DEFAULT_APP_SETTINGS } from "../study-service";
 
@@ -59,5 +63,141 @@ describe("analytics pressure trend", () => {
     const stable = summary.pressure_trend.find((b) => b.key === "stable");
     expect(rapidDrop).toMatchObject({ total_sec: 1800, session_count: 1, avg_sec: 1800 });
     expect(stable).toMatchObject({ total_sec: 1200, session_count: 1, avg_sec: 1200 });
+  });
+});
+
+describe("calculateLongestStreak", () => {
+  it("finds the longest consecutive run meeting the threshold", () => {
+    const map = new Map<string, number>([
+      ["2026-11-01", 40],
+      ["2026-11-02", 35],
+      ["2026-11-03", 10], // below threshold
+      ["2026-11-04", 30],
+      ["2026-11-05", 50],
+      ["2026-11-06", 60],
+      ["2026-11-07", 45],
+    ]);
+
+    expect(calculateLongestStreak(map, 30)).toEqual({
+      days: 4,
+      start: "2026-11-04",
+      end: "2026-11-07",
+    });
+    expect(calculateLongestStreak(new Map(), 30)).toEqual({
+      days: 0,
+      start: null,
+      end: null,
+    });
+  });
+});
+
+describe("Studyplus-style analytics extensions", () => {
+  it("aggregates category percentages, time series, KPIs, streaks, and hourly distribution", () => {
+    // Now: 2026-11-26 18:00 JST (Thu)
+    const now = new Date("2026-11-26T09:00:00.000Z");
+    const categories = [
+      { id: "c1", name: "数学", color: "#3b82f6" },
+      { id: "c2", name: "英語", color: "#10b981" },
+    ];
+    const sessions: SanitizedSessionRow[] = [
+      {
+        id: "s1",
+        category_id: "c1",
+        location_label: "Home",
+        weather_code: 0,
+        temperature_c: 15,
+        pressure_hpa: 1012,
+        pressure_diff_3h: 0,
+        pressure_diff_6h: 0,
+        day_type: "weekday",
+        univ_period: "after_school",
+        // 2026-11-26 16:00–17:30 JST (5400s)
+        started_at: "2026-11-26T07:00:00.000Z",
+        ended_at: "2026-11-26T08:30:00.000Z",
+        duration_sec: 5400,
+      },
+      {
+        id: "s2",
+        category_id: "c2",
+        location_label: "大学図書館",
+        weather_code: 0,
+        temperature_c: 14,
+        pressure_hpa: 1014,
+        pressure_diff_3h: 0,
+        pressure_diff_6h: 0,
+        day_type: "weekday",
+        univ_period: "period_3",
+        // 2026-11-25 14:00–14:30 JST (1800s)
+        started_at: "2026-11-25T05:00:00.000Z",
+        ended_at: "2026-11-25T05:30:00.000Z",
+        duration_sec: 1800,
+      },
+    ];
+
+    const summary = buildAnalyticsSummary({
+      sessions,
+      categories,
+      settings: { ...DEFAULT_APP_SETTINGS, streak_min_minutes: 30 },
+      days: 30,
+      now,
+    });
+
+    // Categories
+    expect(summary.categories).toEqual([
+      {
+        category_id: "c1",
+        name: "数学",
+        color: "#3b82f6",
+        total_sec: 5400,
+        session_count: 1,
+        percentage: 75,
+      },
+      {
+        category_id: "c2",
+        name: "英語",
+        color: "#10b981",
+        total_sec: 1800,
+        session_count: 1,
+        percentage: 25,
+      },
+    ]);
+
+    // Time series lengths
+    expect(summary.time_series.daily).toHaveLength(30);
+    expect(summary.time_series.weekly).toHaveLength(12);
+    expect(summary.time_series.monthly).toHaveLength(12);
+
+    const todayBucket = summary.time_series.daily[29];
+    expect(todayBucket.key).toBe("2026-11-26");
+    expect(todayBucket.total_sec).toBe(5400);
+    expect(todayBucket.segments[0]).toMatchObject({ category_id: "c1", name: "数学", total_sec: 5400 });
+
+    const currentMonthBucket = summary.time_series.monthly[11];
+    expect(currentMonthBucket.key).toBe("2026-11");
+    expect(currentMonthBucket.total_sec).toBe(7200);
+
+    // KPIs & streaks
+    expect(summary.kpi.active_days).toBe(2);
+    expect(summary.kpi.best_day).toEqual({ date: "2026-11-26", total_sec: 5400 });
+    expect(summary.kpi.daily_avg_sec).toBe(Math.round(7200 / 30));
+    expect(summary.kpi.active_day_avg_sec).toBe(3600);
+    expect(summary.kpi.avg_session_sec).toBe(3600);
+    expect(summary.streak.current_streak_days).toBe(2);
+    expect(summary.streak.longest_streak_days).toBe(2);
+    expect(summary.streak.longest_streak_start).toBe("2026-11-25");
+    expect(summary.streak.longest_streak_end).toBe("2026-11-26");
+
+    // Hourly distribution (16:00 -> 3600s, 17:00 -> 1800s, 14:00 -> 1800s)
+    expect(summary.hourly_distribution).toHaveLength(24);
+    expect(summary.hourly_distribution[14].total_sec).toBe(1800);
+    expect(summary.hourly_distribution[16].total_sec).toBe(3600);
+    expect(summary.hourly_distribution[17].total_sec).toBe(1800);
+
+    // No private fields leaked
+    const serialized = JSON.stringify(summary);
+    expect(serialized).not.toContain("latitude");
+    expect(serialized).not.toContain("longitude");
+    expect(serialized).not.toContain("memo");
+    expect(serialized).not.toContain("wifi_ssid");
   });
 });
